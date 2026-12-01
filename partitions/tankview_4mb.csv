@@ -1,0 +1,11 @@
+# TankView 2.0 — Approved 4 MB Flash Partition Table (DEC-HW-02 + DEC-P15-01 Option A)
+# Separates webui (uploadfs target) from datafs (persistent history — never wiped by uploadfs).
+# Rebalanced in Phase 15 within confirmed 4 MiB Flash: app0/app1 = 1,664 KiB dual OTA, webui = 192 KiB, datafs = 384 KiB.
+# Name,   Type, SubType,  Offset,   Size,     Flags
+nvs,      data, nvs,      0x9000,   0x8000,
+otadata,  data, ota,      0x11000,  0x2000,
+app0,     app,  ota_0,    0x20000,  0x1A0000,
+app1,     app,  ota_1,    0x1C0000, 0x1A0000,
+webui,    data, spiffs,   0x360000, 0x30000,
+datafs,   data, spiffs,   0x390000, 0x60000,
+coredump, data, coredump, 0x3F0000, 0x10000,

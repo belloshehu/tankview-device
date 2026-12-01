@@ -1,0 +1,350 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--tv-bg);
+    color: var(--tv-text);
+    font-family: var(--tv-font-sans);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--tv-focus-ring);
+    outline-offset: 2px;
+  }
+
+  button:not(:disabled),
+  a[href] {
+    cursor: pointer;
+  }
+}
+
+/* Modern native modal <dialog> scroll containment (prevents background page scroll chaining) */
+dialog:modal {
+  overscroll-behavior: contain;
+  color: var(--tv-text);
+  background-color: var(--tv-surface-elevated);
+  border: 1px solid var(--tv-border);
+  border-radius: var(--tv-radius-lg);
+  box-shadow: var(--tv-shadow-lg);
+  max-width: min(32rem, calc(100vw - 2rem));
+  width: 100%;
+  padding: 0;
+}
+
+dialog::backdrop {
+  background-color: rgb(2 6 23 / 0.65);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Mobile native <dialog> navigation drawer (100svh prevents iOS address-bar jump) */
+dialog.tv-drawer-dialog {
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.tv-drawer-sheet {
+  width: min(19rem, 84vw);
+  height: 100svh;
+  background-color: var(--tv-surface);
+  border-right: 1px solid var(--tv-border);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Post-interaction form validation (`:user-invalid` with `:is()` fallback) */
+.tv-input:is(:user-invalid, .tv-user-invalid) {
+  border-color: var(--tv-danger);
+  background-color: color-mix(in srgb, var(--tv-danger-soft) 35%, var(--tv-surface));
+}
+
+.tv-input:is(:user-valid, .tv-user-valid) {
+  border-color: var(--tv-success);
+}
+
+/* Screen-reader-only utility */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+@keyframes tv-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.tv-spinner {
+  animation: tv-spin 0.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+
+/* ============================================================================
+ * Phase 12: Compositor-Only SVG Animations & Accessible Native <progress>
+ * Follows modern-web-guidance (motion & progress)
+ * ============================================================================ */
+
+@keyframes tv-wave-drift {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-80px);
+  }
+}
+
+@keyframes tv-wave-drift-alt {
+  from {
+    transform: translateX(-40px);
+  }
+  to {
+    transform: translateX(40px);
+  }
+}
+
+@keyframes tv-impeller-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes tv-flow-stream {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(24px);
+  }
+}
+
+.tv-water-level-group {
+  transform-box: fill-box;
+  will-change: transform;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 650ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+.tv-wave-primary {
+  will-change: transform;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: tv-wave-drift 4.2s linear infinite;
+  }
+}
+
+.tv-wave-secondary {
+  will-change: transform;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: tv-wave-drift-alt 6.5s linear infinite;
+  }
+}
+
+.tv-impeller-active {
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: transform;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: tv-impeller-spin 1.1s linear infinite;
+  }
+}
+
+.tv-impeller-starting {
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: transform;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: tv-impeller-spin 2.4s linear infinite;
+  }
+}
+
+.tv-flow-dots-active {
+  will-change: transform;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: tv-flow-stream 0.85s linear infinite;
+  }
+}
+
+/* Pause all persistent animations cleanly when user toggles Pause or tab is hidden */
+.tv-anim-paused .tv-wave-primary,
+.tv-anim-paused .tv-wave-secondary,
+.tv-anim-paused .tv-impeller-active,
+.tv-anim-paused .tv-impeller-starting,
+.tv-anim-paused .tv-flow-dots-active {
+  animation-play-state: paused !important;
+}
+
+.tv-anim-paused .tv-water-level-group {
+  transition: none !important;
+}
+
+/* Semantic Native <progress> Styling (modern-web-guidance: progress) */
+progress.tv-progress {
+  appearance: none;
+  border: 0 solid;
+  overflow: clip;
+  width: 100%;
+  height: 0.625rem;
+  border-radius: 1e5px;
+  background: var(--tv-surface-subtle);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.1);
+}
+
+progress.tv-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+progress.tv-progress::-webkit-progress-value {
+  background: var(--tv-progress-fill, var(--tv-primary));
+  border-radius: 1e5px;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: inline-size 0.35s ease-out;
+  }
+}
+
+progress.tv-progress::-moz-progress-bar {
+  background: var(--tv-progress-fill, var(--tv-primary));
+  border-radius: 1e5px;
+}
+
+/* ============================================================================
+ * Phase 13: Accessible Tabs & Container-Query Responsive Stacked Tables
+ * Follows modern-web-guidance (tabs & responsive-table)
+ * ============================================================================ */
+
+.tv-tablist {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.25rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--tv-border);
+}
+
+.tv-tablist::-webkit-scrollbar {
+  display: none;
+}
+
+.tv-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 0.625rem 0.9rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--tv-text-muted);
+  background: transparent;
+  border: 0;
+  transition: color 0.15s ease;
+}
+
+.tv-tab:hover {
+  color: var(--tv-text);
+}
+
+.tv-tab[aria-selected="true"] {
+  color: var(--tv-primary);
+  font-weight: 600;
+}
+
+.tv-tab::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0.5rem;
+  inset-block-end: 0;
+  border-block-end: 2px solid transparent;
+  transition: border-color 0.15s ease;
+}
+
+.tv-tab[aria-selected="true"]::after {
+  border-block-end-color: var(--tv-primary);
+}
+
+.tv-table-container {
+  container-type: inline-size;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border-radius: var(--tv-radius-md);
+  border: 1px solid var(--tv-border);
+  background-color: var(--tv-surface);
+}
+
+.tv-table-container:focus-visible {
+  outline: 2px solid var(--tv-focus-ring);
+  outline-offset: 2px;
+}
+
+@container (width < 560px) {
+  .tv-table-stacked thead {
+    display: none;
+  }
+
+  .tv-table-stacked tbody,
+  .tv-table-stacked tr {
+    display: block;
+  }
+
+  .tv-table-stacked tr {
+    padding: 0.625rem 0.75rem;
+    border-bottom: 1px solid var(--tv-border);
+  }
+
+  .tv-table-stacked td {
+    display: grid;
+    grid-template-columns: minmax(7rem, 42%) 1fr;
+    gap: 0.5rem;
+    padding: 0.3rem 0;
+    text-align: left !important;
+    align-items: start;
+  }
+
+  .tv-table-stacked td::before {
+    content: attr(data-label);
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--tv-text-muted);
+  }
+}

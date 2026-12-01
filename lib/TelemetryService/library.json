@@ -1,0 +1,8 @@
+{
+  "name": "TelemetryService",
+  "version": "2.0.0",
+  "description": "TankView 2.0 Thread-safe aggregated telemetry service",
+  "build": {
+    "libLdfMode": "off"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Authentication",
+  "version": "2.0.0",
+  "description": "TankView 2.0 Local Offline-First Authentication, PBKDF2-HMAC-SHA256, RBAC, Sessions, CSRF, Physical Recovery, Audit & Transport Security",
+  "build": {
+    "libLdfMode": "off"
+  }
+}

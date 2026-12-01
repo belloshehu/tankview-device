@@ -1,0 +1,8 @@
+{
+  "name": "Diagnostics",
+  "version": "2.0.0",
+  "description": "TankView 2.0 Predictive Maintenance, Advanced Fault Diagnostics & Serial Diagnostics library",
+  "build": {
+    "libLdfMode": "off"
+  }
+}

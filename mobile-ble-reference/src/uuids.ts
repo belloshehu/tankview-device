@@ -1,0 +1,43 @@
+/**
+ * TankView 2.0 — Fixed 128-bit BLE GATT UUID Registry (Protocol v1)
+ * Must match firmware `lib/Ble/BleUuidRegistry.h` verbatim. Never regenerate!
+ */
+
+export const TANKVIEW_BLE_PROTOCOL_VERSION = 1 as const;
+export const TANKVIEW_BLE_MIN_PROTOCOL_VERSION = 1 as const;
+export const TANKVIEW_BLE_DEFAULT_MTU = 23 as const;
+export const TANKVIEW_BLE_PREFERRED_MTU = 247 as const;
+export const TANKVIEW_BLE_MAX_PAYLOAD_BYTES = 512 as const;
+export const TANKVIEW_BLE_ADV_NAME_PREFIX = 'TankView-' as const;
+
+export const BLE_UUIDS = {
+  // 1. Standard Device Information Service (0x180A) + TankView Discovery
+  SVC_DEVICE_INFO: '0000180a-0000-1000-8000-00805f9b34fb',
+  CHR_MANUFACTURER_NAME: '00002a29-0000-1000-8000-00805f9b34fb',
+  CHR_MODEL_NUMBER: '00002a24-0000-1000-8000-00805f9b34fb',
+  CHR_SERIAL_NUMBER: '00002a25-0000-1000-8000-00805f9b34fb',
+  CHR_HARDWARE_REV: '00002a27-0000-1000-8000-00805f9b34fb',
+  CHR_FIRMWARE_REV: '00002a26-0000-1000-8000-00805f9b34fb',
+  CHR_TANKVIEW_DISCOVERY: '7a6b0001-8e4c-4d91-9b3e-010203040500',
+
+  // 2. Telemetry & Events Service (Advertised primary TankView service UUID)
+  SVC_TELEMETRY: '7a6b0100-8e4c-4d91-9b3e-010203040500',
+  CHR_TELEMETRY_NOTIFY: '7a6b0101-8e4c-4d91-9b3e-010203040500',
+  CHR_EVENT_INDICATE: '7a6b0102-8e4c-4d91-9b3e-010203040500',
+  CHR_SUB_CONTROL: '7a6b0103-8e4c-4d91-9b3e-010203040500',
+
+  // 3. Control & Configuration Service
+  SVC_CONTROL: '7a6b0200-8e4c-4d91-9b3e-010203040500',
+  CHR_CONTROL_RX: '7a6b0201-8e4c-4d91-9b3e-010203040500',
+  CHR_CONTROL_RESULT_IND: '7a6b0202-8e4c-4d91-9b3e-010203040500',
+
+  // 4. Historical Data Transfer Service
+  SVC_HISTORY: '7a6b0300-8e4c-4d91-9b3e-010203040500',
+  CHR_HISTORY_CTRL: '7a6b0301-8e4c-4d91-9b3e-010203040500',
+  CHR_HISTORY_DATA: '7a6b0302-8e4c-4d91-9b3e-010203040500',
+
+  // 5. Security & Session Service
+  SVC_SECURITY: '7a6b0400-8e4c-4d91-9b3e-010203040500',
+  CHR_SECURITY_RX: '7a6b0401-8e4c-4d91-9b3e-010203040500',
+  CHR_SECURITY_RSP_IND: '7a6b0402-8e4c-4d91-9b3e-010203040500',
+} as const;

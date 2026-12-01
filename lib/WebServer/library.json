@@ -1,0 +1,8 @@
+{
+  "name": "WebServer",
+  "version": "2.0.0",
+  "description": "TankView 2.0 Embedded HTTP/REST/WebSocket/StaticFile/Security/CommandGateway library",
+  "build": {
+    "libLdfMode": "off"
+  }
+}

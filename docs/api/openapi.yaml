@@ -1,0 +1,503 @@
+openapi: 3.1.0
+info:
+  title: TankView 2.0 Local Controller REST API
+  version: 2.0.0-p10
+  description: >
+    Offline-first, versioned local REST API hosted on the TankView 2.0 ESP32 controller
+    (Sightek Nigeria Limited). Operates 100% locally over LAN/AP without internet or cloud
+    dependencies. Sensitive authenticated endpoints require HTTPS/TLS (DEC-SEC-01) and fail
+    closed with 503 TRANSPORT_SECURITY_REQUIRED when per-device TLS credentials are unprovisioned.
+  contact:
+    name: Sightek Nigeria Limited — TankView Engineering
+servers:
+  - url: https://tankview-{id}.local/api/v1
+    description: Local LAN mDNS HTTPS endpoint (per-device TLS provisioned)
+  - url: https://192.168.4.1/api/v1
+    description: Local AP HTTPS endpoint
+security:
+  - SessionCookieAuth: []
+  - BearerTokenAuth: []
+components:
+  securitySchemes:
+    SessionCookieAuth:
+      type: apiKey
+      in: cookie
+      name: tv_session
+      description: >
+        HttpOnly, SameSite=Strict (and Secure under HTTPS) opaque 256-bit session cookie.
+        All state-changing cookie requests MUST include X-CSRF-Token and a trusted local Origin.
+    BearerTokenAuth:
+      type: http
+      scheme: bearer
+      description: Opaque 256-bit session bearer token for non-browser API clients.
+    CsrfHeader:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+  schemas:
+    ApiMeta:
+      type: object
+      required: [apiVersion, requestId, configRevision]
+      properties:
+        apiVersion: { type: string, example: "v1" }
+        requestId: { type: string, example: "req-42" }
+        configRevision: { type: integer, minimum: 0 }
+    ApiErrorEnvelope:
+      type: object
+      required: [success, error, meta]
+      properties:
+        success: { type: boolean, const: false }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            detail: { type: ["string", "null"] }
+        meta: { $ref: "#/components/schemas/ApiMeta" }
+    CommandQueuedResponse:
+      type: object
+      required: [commandId, status]
+      properties:
+        commandId: { type: string, example: "cmd-1001" }
+        status: { type: string, enum: [QUEUED, EXECUTING, COMPLETED, REJECTED, EXPIRED, FAILED] }
+        rejectionReason: { type: ["string", "null"] }
+    UserSummary:
+      type: object
+      required: [userId, username, displayName, role, status, credentialRevision]
+      properties:
+        userId: { type: integer, minimum: 1 }
+        username: { type: string, minLength: 3, maxLength: 23 }
+        displayName: { type: string, maxLength: 31 }
+        role: { type: string, enum: [VIEWER, OPERATOR, ADMINISTRATOR, SERVICE_TECHNICIAN] }
+        status: { type: string, enum: [ACTIVE, DISABLED, EXPIRED] }
+        credentialRevision: { type: integer }
+        createdBootId: { type: integer }
+        invalidateOnReboot: { type: boolean }
+paths:
+  /device:
+    get:
+      summary: Public non-sensitive device identity & API version
+      security: []
+      responses:
+        "200": { description: Device identity envelope }
+  /capabilities:
+    get:
+      summary: Public controller hardware & feature capabilities
+      security: []
+      responses:
+        "200": { description: Supported sensors, modes, interfaces, safety invariants }
+  /status:
+    get:
+      summary: Public non-sensitive controller availability summary
+      security: []
+      responses:
+        "200": { description: High-level local availability summary }
+  /auth/status:
+    get:
+      summary: Public authentication & transport security readiness status
+      security: []
+      responses:
+        "200": { description: Setup state, TLS mode, password length bounds (zero user data leaked) }
+  /auth/setup/status:
+    get:
+      summary: Public first-time administrator setup status
+      security: []
+      responses:
+        "200": { description: Distinguishes virgin setupRequired vs completed vs corrupted recoveryRequired }
+  /auth/setup:
+    post:
+      summary: Transactional first-time administrator setup (virgin device + physical challenge + HTTPS)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, minLength: 3, maxLength: 23 }
+                displayName: { type: string, maxLength: 31 }
+                password: { type: string, minLength: 15, maxLength: 64 }
+                physicalChallenge: { type: string, minLength: 6, maxLength: 6 }
+                authMode: { type: string, enum: [cookie, bearer], default: cookie }
+      responses:
+        "201": { description: Initial administrator created and authenticated }
+        "400": { description: Weak password or invalid username }
+        "403": { description: Missing or invalid physical GLCD challenge }
+        "409": { description: Device already initialized }
+        "503": { description: HTTPS required (TRANSPORT_SECURITY_REQUIRED) or credential storage corrupted }
+  /auth/login:
+    post:
+      summary: Authenticate local account with PBKDF2-HMAC-SHA256 & rate limiting
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string }
+                password: { type: string }
+                authMode: { type: string, enum: [cookie, bearer], default: cookie }
+      responses:
+        "200": { description: Authenticated session established (Set-Cookie or bearer accessToken) }
+        "401": { description: Generic AUTH_INVALID_CREDENTIALS (no username enumeration) }
+        "403": { description: Account disabled or expired }
+        "429": { description: Progressive login cooldown active (Retry-After header) }
+        "503": { description: HTTPS required or initial setup required }
+  /auth/logout:
+    post:
+      summary: Revoke current session and clear session cookie
+      responses:
+        "200": { description: Session revoked }
+        "401": { description: Unauthenticated }
+        "403": { description: CSRF validation failed (cookie auth) }
+  /auth/session:
+    get:
+      summary: Inspect current authenticated session metadata
+      responses:
+        "200": { description: Active session summary }
+        "401": { description: Unauthenticated or expired }
+  /auth/me:
+    get:
+      summary: Current authenticated user profile and resolved RBAC permissions
+      responses:
+        "200": { description: User profile and permission array }
+  /auth/csrf:
+    get:
+      summary: Retrieve session-bound CSRF token for cookie-authenticated clients
+      responses:
+        "200": { description: CSRF token bound to active session }
+  /auth/ws-ticket:
+    post:
+      summary: Issue short-lived (30 s) single-use WebSocket authentication ticket
+      responses:
+        "200": { description: Single-use wsTicket }
+  /auth/password/change:
+    post:
+      summary: Change authenticated user password and rotate/revoke prior sessions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string }
+                newPassword: { type: string, minLength: 15, maxLength: 64 }
+      responses:
+        "200": { description: Password changed and new session issued }
+        "400": { description: New password fails policy }
+        "401": { description: Current password incorrect }
+  /auth/sessions:
+    get:
+      summary: List active sessions (own sessions for non-admin; all sessions for admin; zero raw tokens)
+      responses:
+        "200": { description: Active session list }
+  /auth/sessions/{sessionId}:
+    delete:
+      summary: Revoke a specific active session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Session revoked }
+        "403": { description: Cannot revoke another user's session without admin role }
+  /auth/recovery:
+    post:
+      summary: Offline physical administrator password recovery (preserves calibrations, history, lockouts)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [physicalChallenge, newPassword]
+              properties:
+                physicalChallenge: { type: string, minLength: 6, maxLength: 6 }
+                newPassword: { type: string, minLength: 15, maxLength: 64 }
+                username: { type: string }
+      responses:
+        "200": { description: Administrator password reset; all sessions revoked; operational data preserved }
+        "403": { description: Missing/expired/wrong-operation physical challenge }
+  /auth/ownership-transfer:
+    post:
+      summary: Physical-challenge-authorized ownership transfer removing prior non-owner users
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [physicalChallenge, username, newPassword]
+              properties:
+                physicalChallenge: { type: string, minLength: 6, maxLength: 6 }
+                username: { type: string }
+                displayName: { type: string }
+                newPassword: { type: string, minLength: 15, maxLength: 64 }
+      responses:
+        "200": { description: Ownership transferred and all prior sessions revoked }
+  /users:
+    get:
+      summary: List all local user accounts (PERM_USER_MANAGE)
+      responses:
+        "200": { description: Bounded user list (max 8) }
+    post:
+      summary: Create a local user account (PERM_USER_MANAGE)
+      responses:
+        "201": { description: User created }
+        "409": { description: Duplicate username or 8-user limit reached }
+  /users/{userId}:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+    get:
+      summary: Get local user summary (PERM_USER_MANAGE)
+      responses:
+        "200": { description: UserSummary }
+        "404": { description: Not found }
+    patch:
+      summary: Update user role or ACTIVE/DISABLED status (PERM_USER_MANAGE; revokes user sessions)
+      responses:
+        "200": { description: User updated }
+        "409": { description: Last active administrator protected }
+    delete:
+      summary: Delete local user account (PERM_USER_MANAGE; last active admin protected)
+      responses:
+        "200": { description: User deleted }
+        "409": { description: Last active administrator protected }
+  /users/{userId}/password/reset:
+    post:
+      summary: Administrator password reset for target user (revokes target sessions)
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200": { description: Password reset and target sessions revoked }
+  /users/{userId}/sessions/revoke:
+    post:
+      summary: Revoke all active sessions for target user (PERM_USER_MANAGE)
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200": { description: User sessions revoked }
+  /security/audit:
+    get:
+      summary: Retrieve redacted security audit events (PERM_SECURITY_AUDIT_READ)
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 20, default: 16 }
+      responses:
+        "200": { description: Redacted security audit event list }
+  /sensors:
+    get: { summary: List supported & attached sensors (PERM_SENSOR_READ), responses: { "200": { description: OK } } }
+  /sensors/status:
+    get: { summary: Current live sensor measurement & health (PERM_SENSOR_READ), responses: { "200": { description: OK } } }
+  /sensors/selection:
+    get: { summary: Active primary/secondary sensor selection (PERM_SENSOR_READ), responses: { "200": { description: OK } } }
+    put: { summary: Queue primary/secondary sensor selection change (PERM_SENSOR_CONFIGURE), responses: { "202": { description: Command queued } } }
+  /pump/status:
+    get: { summary: Pump FSM, commanded vs verified relay state (PERM_PUMP_READ), responses: { "200": { description: OK } } }
+  /pump/config:
+    get: { summary: Pump configuration parameters (PERM_PUMP_READ), responses: { "200": { description: OK } } }
+    patch: { summary: Update pump configuration (PERM_PUMP_CONFIGURE), responses: { "202": { description: Command queued } } }
+  /pump/start:
+    post: { summary: Queue manual pump start via CommandGateway & SafetyManager (PERM_PUMP_START), responses: { "202": { description: Command queued } } }
+  /pump/stop:
+    post: { summary: Queue high-priority pump stop (PERM_PUMP_STOP), responses: { "202": { description: Command queued } } }
+  /pump/mode:
+    put: { summary: Change pump operating mode (PERM_PUMP_MODE_CHANGE), responses: { "202": { description: Command queued } } }
+  /commands/{commandId}:
+    get:
+      summary: Query asynchronous CommandGateway execution outcome (PERM_PUMP_READ)
+      parameters:
+        - name: commandId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: CommandResultRecord }
+        "404": { description: Unknown or evicted commandId }
+  /config:
+    get: { summary: Active controller configuration (PERM_DEVICE_READ), responses: { "200": { description: OK } } }
+    patch: { summary: Patch validated configuration with optimistic revision check (PERM_PUMP_CONFIGURE), responses: { "202": { description: Command queued } } }
+  /config/backup:
+    get: { summary: Export-only sanitized configuration backup excluding all secrets (PERM_SECURITY_CONFIGURE), responses: { "200": { description: Redacted backup JSON } } }
+  /energy/config:
+    get: { summary: Pump power rating & user-configured electricity tariff settings (PERM_STATISTICS_READ), responses: { "200": { description: OK } } }
+    patch: { summary: Update energy & tariff estimation settings (PERM_PUMP_CONFIGURE), responses: { "200": { description: Updated energy config } } }
+  /calibration:
+    get: { summary: All sensor calibration summaries (PERM_SENSOR_READ), responses: { "200": { description: OK } } }
+  /calibration/preview:
+    get: { summary: Firmware-validated preview of active calibration session before commit (PERM_SENSOR_READ), responses: { "200": { description: Calibration preview } } }
+  /calibration/{sensorType}:
+    get:
+      summary: Specific sensor calibration status (PERM_SENSOR_READ)
+      parameters:
+        - name: sensorType
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: OK }
+  /calibration/start:
+    post: { summary: Begin bounded calibration session (PERM_SENSOR_CALIBRATE), responses: { "200": { description: Session started } } }
+  /calibration/sample:
+    post: { summary: Record calibration reference sample (PERM_SENSOR_CALIBRATE), responses: { "200": { description: Sample added } } }
+  /calibration/commit:
+    post: { summary: Validate and commit calibration (PERM_SENSOR_CALIBRATE), responses: { "200": { description: Committed } } }
+  /calibration/cancel:
+    post: { summary: Abort active calibration preserving prior valid calibration (PERM_SENSOR_CALIBRATE), responses: { "200": { description: Cancelled } } }
+  /safety/status:
+    get: { summary: SafetyManager state, lockout, active faults (PERM_SAFETY_READ), responses: { "200": { description: OK } } }
+  /safety/capabilities:
+    get: { summary: Installed vs unavailable safety hardware capabilities (PERM_SAFETY_READ), responses: { "200": { description: OK } } }
+  /faults:
+    get: { summary: Active latched & unlatched faults (PERM_SAFETY_READ), responses: { "200": { description: OK } } }
+  /faults/{faultId}:
+    get:
+      summary: Fault detail by numeric faultId (PERM_SAFETY_READ)
+      parameters:
+        - name: faultId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: OK }
+  /faults/acknowledge:
+    post: { summary: Acknowledge active faults without clearing unsafe conditions (PERM_FAULT_ACKNOWLEDGE), responses: { "202": { description: Command queued } } }
+  /faults/reset:
+    post: { summary: Request fault lockout reset with confirmation (PERM_FAULT_RESET_REQUEST), responses: { "202": { description: Command queued } } }
+  /history/{collection}:
+    get:
+      summary: Cursor-paginated historical records (PERM_HISTORY_READ)
+      parameters:
+        - name: collection
+          in: path
+          required: true
+          schema: { type: string, enum: [sessions, levels, float-transitions, observations, faults] }
+        - name: cursor
+          in: query
+          schema: { type: integer, minimum: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 5, default: 5 }
+      responses:
+        "200": { description: Paginated history records }
+  /statistics:
+    get: { summary: Combined operational statistics (PERM_STATISTICS_READ), responses: { "200": { description: OK } } }
+  /statistics/pump:
+    get: { summary: Pump runtime & session statistics (PERM_STATISTICS_READ), responses: { "200": { description: OK } } }
+  /statistics/water:
+    get: { summary: Water consumption statistics (PERM_STATISTICS_READ), responses: { "200": { description: OK } } }
+  /statistics/faults:
+    get: { summary: Fault & reset statistics (PERM_STATISTICS_READ), responses: { "200": { description: OK } } }
+  /analytics/summary:
+    get: { summary: Bounded historical filling duration, depletion & estimated energy/cost summary (PERM_STATISTICS_READ), responses: { "200": { description: Bounded analytics summary } } }
+  /export/{collection}:
+    get:
+      summary: Bounded paginated CSV/JSON historical export with formula-injection neutralization (PERM_HISTORY_READ)
+      parameters:
+        - name: collection
+          in: path
+          required: true
+          schema: { type: string, enum: [sessions, levels, float-transitions, observations, faults] }
+        - name: format
+          in: query
+          schema: { type: string, enum: [json, csv], default: json }
+        - name: cursor
+          in: query
+          schema: { type: integer, minimum: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 20, default: 5 }
+      responses:
+        "200": { description: Paginated JSON or sanitized CSV export }
+  /predictions:
+    get: { summary: Advisory predictive intelligence summary (PERM_PREDICTION_READ), responses: { "200": { description: OK } } }
+  /predictions/models:
+    get: { summary: Model readiness, sample counts & revisions (PERM_PREDICTION_READ), responses: { "200": { description: OK } } }
+  /predictions/diagnostics:
+    get: { summary: Prediction MAE, confidence & rejection diagnostics (PERM_PREDICTION_READ), responses: { "200": { description: OK } } }
+  /predictions/reset:
+    post: { summary: Reset learned predictive models (PERM_PREDICTION_RESET), responses: { "202": { description: Command queued } } }
+  /network/status:
+    get: { summary: Wi-Fi link, IP, RSSI, mDNS & NTP status (PERM_NETWORK_READ), responses: { "200": { description: OK } } }
+  /network/config:
+    get: { summary: Redacted network configuration (ZERO Wi-Fi passwords) (PERM_NETWORK_READ), responses: { "200": { description: OK } } }
+  /network/scan:
+    get: { summary: Latest cached Wi-Fi scan results (PERM_NETWORK_READ), responses: { "200": { description: OK } } }
+    post: { summary: Trigger rate-limited async Wi-Fi scan (PERM_NETWORK_CONFIGURE), responses: { "202": { description: Command queued } } }
+  /network/reconnect:
+    post: { summary: Request async Wi-Fi reconnection (PERM_NETWORK_CONFIGURE), responses: { "202": { description: Command queued } } }
+  /system/health:
+    get: { summary: Free heap, reset reason, loop timing & watchdog status (PERM_SYSTEM_DIAGNOSTICS), responses: { "200": { description: OK } } }
+  /system/tasks:
+    get: { summary: FreeRTOS 6-task multicore diagnostics (PERM_SYSTEM_DIAGNOSTICS), responses: { "200": { description: OK } } }
+  /system/storage:
+    get: { summary: LittleFS & NVS capacity and queue status (PERM_SYSTEM_DIAGNOSTICS), responses: { "200": { description: OK } } }
+  /system/time:
+    get: { summary: Monotonic uptime, bootId & wall-clock sync state (PERM_SYSTEM_DIAGNOSTICS), responses: { "200": { description: OK } } }
+  /system/resources:
+    get: { summary: ESP32 hardware specs (4 MiB Flash, 0 B PSRAM), internal heap, largest contiguous block, resource pressure & admission control (PERM_SYSTEM_DIAGNOSTICS), responses: { "200": { description: Resource telemetry snapshot } } }
+  /system/profile:
+    get: { summary: Active runtime operating profile and supported/future profiles (PERM_SYSTEM_DIAGNOSTICS), responses: { "200": { description: Profile summary } } }
+    put: { summary: Switch runtime operating profile (STANDALONE / LOCAL_WEB; never auto-starts pump) (PERM_SECURITY_CONFIGURE), responses: { "200": { description: Profile updated }, "501": { description: Future profile unavailable } } }
+  /diagnostics/status:
+    get: { summary: Predictive maintenance overall/domain health, baseline readiness & confidence (PERM_PREDICTION_READ), responses: { "200": { description: DiagnosticStatusSnapshot } } }
+  /diagnostics/capabilities:
+    get: { summary: Hardware-honest supported vs unsupported diagnostic capabilities (PERM_PREDICTION_READ), responses: { "200": { description: DiagnosticCapabilityProfile } } }
+  /diagnostics/findings:
+    get: { summary: Bounded list of active/acknowledged diagnostic findings with evidence and recommendations (PERM_PREDICTION_READ), responses: { "200": { description: Finding list } } }
+  /diagnostics/findings/{findingId}:
+    get:
+      summary: Single diagnostic finding detail by numeric findingId (PERM_PREDICTION_READ)
+      parameters:
+        - name: findingId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200": { description: DiagnosticFinding }
+        "404": { description: Finding not found }
+  /diagnostics/findings/{findingId}/acknowledge:
+    post:
+      summary: Acknowledge a diagnostic finding without clearing underlying abnormal conditions or safety lockouts (PERM_FAULT_ACKNOWLEDGE + CSRF)
+      parameters:
+        - name: findingId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200": { description: Finding acknowledged }
+        "404": { description: Active finding not found }
+  /diagnostics/pump-performance:
+    get: { summary: Comparable fill-duration and observed net accumulation rate baselines and trends (PERM_PREDICTION_READ), responses: { "200": { description: PumpPerformanceDiagnostics } } }
+  /diagnostics/sensor-performance:
+    get: { summary: Sensor noise baseline, prediction MAE and manual-calibration policy (PERM_PREDICTION_READ), responses: { "200": { description: SensorPerformanceDiagnostics } } }
+  /diagnostics/depletion:
+    get: { summary: Observed pump-off net tank depletion baseline and trend (PERM_PREDICTION_READ), responses: { "200": { description: DepletionDiagnostics } } }
+  /diagnostics/sabidude-summary:
+    get: { summary: Structured offline diagnostic summary payload for future SabiDude assistant integration (PERM_PREDICTION_READ), responses: { "200": { description: SabiDudeDiagnosticSummary } } }
+  /maintenance/schedules:
+    get: { summary: Preventive maintenance schedules triggered by hours, starts, or synced calendar (PERM_PREDICTION_READ), responses: { "200": { description: Maintenance schedule list } } }
+  /maintenance/records:
+    get: { summary: Bounded maintenance completion history and post-maintenance verification state (PERM_PREDICTION_READ), responses: { "200": { description: Maintenance record list } } }
+    post: { summary: Record completed maintenance and initiate 3-cycle post-service verification; never clears safety lockouts (PERM_FAULT_ACKNOWLEDGE + CSRF), responses: { "201": { description: Maintenance record created } } }
