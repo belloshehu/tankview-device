@@ -109,7 +109,7 @@ export function DiagnosticsPage(): JSX.Element {
     <div class="space-y-6">
       <PageHeader
         title="System & Resource Diagnostics"
-        description="ESP32 hardware constraints (4 MiB Flash, 0 B PSRAM), internal heap health, FreeRTOS task stacks, and operating profile control."
+        description="Heap, tasks, and operating profile."
         actions={
           <Button variant="secondary" size="sm" onClick={() => void load()}>
             <RefreshCw size={15} />

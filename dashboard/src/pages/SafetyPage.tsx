@@ -1,6 +1,6 @@
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useState } from 'preact/hooks';
-import { RefreshCw, ShieldAlert } from 'lucide-preact';
+import { AlertTriangle, Power, RefreshCw, RotateCcw, ShieldAlert, ShieldCheck } from 'lucide-preact';
 import {
   Button,
   Card,
@@ -132,72 +132,70 @@ export function SafetyPage(): JSX.Element {
   ];
 
   return (
-    <div class="space-y-6">
+    <div class="space-y-4">
       <PageHeader
-        title="Safety & Historical Faults"
-        description="Independent SafetyManager interlocks, active fault acknowledgment, recovery lockouts, and historical fault register."
+        title="Safety & Faults"
         actions={
           <div class="flex flex-wrap items-center gap-2">
             <Button variant="secondary" size="sm" onClick={() => void loadHistory(historyCursor)}>
-              <RefreshCw size={15} />
-              Refresh History
+              <RefreshCw size={14} />
+              Refresh
             </Button>
             {canAck && faults.length > 0 && (
               <Button variant="secondary" size="sm" loading={busyAction} onClick={() => void handleAckAll()}>
-                Acknowledge Active
+                Ack Active
               </Button>
             )}
             {canReset && (safety?.lockoutActive || faults.length > 0) && (
               <Button variant="danger" size="sm" disabled={!safety?.recoveryEligible} onClick={() => setConfirmReset(true)}>
-                <ShieldAlert size={15} />
-                Request Lockout Reset
+                <ShieldAlert size={14} />
+                Reset Lockout
               </Button>
             )}
           </div>
         }
       />
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div class="grid grid-cols-2 xl:grid-cols-4 gap-2.5">
         <MetricCard
-          label="Safety State"
+          label="State"
+          icon={<ShieldCheck size={14} />}
           value={safety?.safetyState ?? 'UNKNOWN'}
-          detail={safety?.lockoutActive ? 'Pump lockout latched' : 'Interlocks active'}
+          detail={safety?.lockoutActive ? 'Lockout' : 'Active'}
           badge={<StatusIndicator tone={safety?.safetyState === 'NORMAL' ? 'success' : 'danger'} label={safety?.safetyState ?? 'UNKNOWN'} />}
         />
         <MetricCard
-          label="Start Authorization"
-          value={safety?.startAuthorized ? 'Authorized' : 'Blocked'}
-          detail={safety?.rejectionReason && safety.rejectionReason !== 'NONE' ? safety.rejectionReason : 'All interlocks satisfied'}
+          label="Start Auth"
+          icon={<Power size={14} />}
+          value={safety?.startAuthorized ? 'OK' : 'Blocked'}
+          detail={safety?.rejectionReason && safety.rejectionReason !== 'NONE' ? safety.rejectionReason : 'OK'}
         />
         <MetricCard
-          label="Active Faults"
+          label="Faults"
+          icon={<AlertTriangle size={14} />}
           value={String(faults.length)}
-          detail={`Highest severity: ${safety?.highestFaultSeverity ?? 'NONE'}`}
+          detail={`Max: ${safety?.highestFaultSeverity ?? 'NONE'}`}
         />
         <MetricCard
-          label="Recovery Eligibility"
+          label="Recovery"
+          icon={<RotateCcw size={14} />}
           value={safety?.recoveryEligible ? 'Eligible' : 'Blocked'}
-          detail={safety?.requiredCorrectiveAction !== 'NONE' ? safety?.requiredCorrectiveAction : 'No reset required'}
+          detail={safety?.requiredCorrectiveAction !== 'NONE' ? safety?.requiredCorrectiveAction : 'None'}
         />
       </div>
 
-      <Card
-        title="Active Faults"
-        subtitle="Acknowledging a fault never bypasses safety interlocks; resetting lockout never automatically starts the pump."
-      >
+      <Card title="Active Faults">
         <DataTable
           caption="Active safety faults"
           columns={activeColumns}
           rows={faults}
           rowKey={(f) => f.faultId}
           emptyTitle="No active faults"
-          emptyDescription="SafetyManager reports zero active or latched faults."
         />
       </Card>
 
       <Card
         title="Historical Fault Register"
-        subtitle="Paginated fault & safety history stored on LittleFS with Confirmed vs Suspected confidence badges."
         headerRight={
           <div class="flex items-center gap-2">
             <Button variant="secondary" size="sm" disabled={historyCursor === 0} onClick={() => setHistoryCursor(Math.max(0, historyCursor - 15))}>
@@ -209,24 +207,24 @@ export function SafetyPage(): JSX.Element {
           </div>
         }
       >
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
           <Select
-            label="Filter by Severity"
+            label="Severity"
             value={severityFilter}
             onChange={setSeverityFilter}
             options={[
-              { value: 'ALL', label: 'All Severities' },
+              { value: 'ALL', label: 'All' },
               { value: 'CRITICAL', label: 'Critical' },
               { value: 'WARNING', label: 'Warning' },
               { value: 'INFO', label: 'Info' },
             ]}
           />
           <Select
-            label="Filter by Category"
+            label="Category"
             value={categoryFilter}
             onChange={setCategoryFilter}
             options={[
-              { value: 'ALL', label: 'All Categories' },
+              { value: 'ALL', label: 'All' },
               { value: 'PUMP', label: 'Pump' },
               { value: 'SENSOR', label: 'Sensor' },
               { value: 'HYDRAULIC', label: 'Hydraulic' },
@@ -235,44 +233,44 @@ export function SafetyPage(): JSX.Element {
           />
         </div>
         {loadingHist && !historyPage ? (
-          <LoadingSpinner label="Loading historical fault register..." />
+          <LoadingSpinner label="Loading fault history..." />
         ) : (
           <DataTable
             caption="Historical fault records"
             columns={histColumns}
             rows={filteredHistory}
             rowKey={(f) => f.recordId}
-            emptyTitle="No matching historical faults"
+            emptyTitle="No fault records"
           />
         )}
       </Card>
 
       {caps && (
-        <Card title="Safety Hardware Capabilities (Read-Only)" subtitle="Installed vs unavailable physical protection channels reported by firmware.">
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
-            <div class="flex items-center justify-between p-2.5 rounded-lg border" style={{ borderColor: 'var(--tv-border)' }}>
-              <span>Independent Overflow HW</span>
-              <StatusIndicator tone={caps.independentOverflowHwAvailable ? 'success' : 'neutral'} label={caps.independentOverflowHwAvailable ? 'Installed' : 'Not Installed'} />
+        <Card title="Safety HW">
+          <div class="grid grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+            <div class="flex items-center justify-between p-2 rounded-lg border" style={{ borderColor: 'var(--tv-border)' }}>
+              <span>Overflow HW</span>
+              <StatusIndicator tone={caps.independentOverflowHwAvailable ? 'success' : 'neutral'} label={caps.independentOverflowHwAvailable ? 'Yes' : 'No'} />
             </div>
-            <div class="flex items-center justify-between p-2.5 rounded-lg border" style={{ borderColor: 'var(--tv-border)' }}>
-              <span>Dry-Run Hardware Sensor</span>
-              <StatusIndicator tone={caps.dryRunHwAvailable ? 'success' : 'neutral'} label={caps.dryRunHwAvailable ? 'Installed' : 'Not Installed'} />
+            <div class="flex items-center justify-between p-2 rounded-lg border" style={{ borderColor: 'var(--tv-border)' }}>
+              <span>Dry-Run HW</span>
+              <StatusIndicator tone={caps.dryRunHwAvailable ? 'success' : 'neutral'} label={caps.dryRunHwAvailable ? 'Yes' : 'No'} />
             </div>
-            <div class="flex items-center justify-between p-2.5 rounded-lg border" style={{ borderColor: 'var(--tv-border)' }}>
-              <span>Contactor Feedback</span>
-              <StatusIndicator tone={caps.contactorFeedbackAvailable ? 'success' : 'neutral'} label={caps.contactorFeedbackAvailable ? 'Installed' : 'Not Installed'} />
+            <div class="flex items-center justify-between p-2 rounded-lg border" style={{ borderColor: 'var(--tv-border)' }}>
+              <span>Contactor FB</span>
+              <StatusIndicator tone={caps.contactorFeedbackAvailable ? 'success' : 'neutral'} label={caps.contactorFeedbackAvailable ? 'Yes' : 'No'} />
             </div>
-            <div class="flex items-center justify-between p-2.5 rounded-lg border" style={{ borderColor: 'var(--tv-border)' }}>
-              <span>Electrical Sensing (V/A)</span>
-              <StatusIndicator tone={caps.electricalSensingAvailable ? 'success' : 'neutral'} label={caps.electricalSensingAvailable ? 'Installed' : 'Not Installed'} />
+            <div class="flex items-center justify-between p-2 rounded-lg border" style={{ borderColor: 'var(--tv-border)' }}>
+              <span>Elec. (V/A)</span>
+              <StatusIndicator tone={caps.electricalSensingAvailable ? 'success' : 'neutral'} label={caps.electricalSensingAvailable ? 'Yes' : 'No'} />
             </div>
-            <div class="flex items-center justify-between p-2.5 rounded-lg border" style={{ borderColor: 'var(--tv-border)' }}>
-              <span>Safety Bypass Supported</span>
-              <StatusIndicator tone="danger" label="Never (Locked)" />
+            <div class="flex items-center justify-between p-2 rounded-lg border" style={{ borderColor: 'var(--tv-border)' }}>
+              <span>Bypass</span>
+              <StatusIndicator tone="danger" label="Never" />
             </div>
-            <div class="flex items-center justify-between p-2.5 rounded-lg border" style={{ borderColor: 'var(--tv-border)' }}>
-              <span>Physical Relay Activation</span>
-              <StatusIndicator tone={caps.physicalRelayActivationPermitted ? 'warning' : 'info'} label={caps.physicalRelayActivationPermitted ? 'Permitted' : 'Bench Locked OFF'} />
+            <div class="flex items-center justify-between p-2 rounded-lg border" style={{ borderColor: 'var(--tv-border)' }}>
+              <span>Phys. Relay</span>
+              <StatusIndicator tone={caps.physicalRelayActivationPermitted ? 'warning' : 'info'} label={caps.physicalRelayActivationPermitted ? 'OK' : 'Locked OFF'} />
             </div>
           </div>
         </Card>

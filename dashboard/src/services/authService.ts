@@ -20,6 +20,7 @@ import {
   authState,
   authStatus,
   clearAuthSession,
+  isAuthenticated,
   setAuthenticatedSession,
   setupStatus,
 } from '../stores/authStore';
@@ -35,6 +36,9 @@ import { websocketService } from './websocketService';
 let hooksInitialized = false;
 
 export function handleSessionExpired(): void {
+  if (!isAuthenticated.value) {
+    return;
+  }
   websocketService.disconnect();
   resetTelemetryStore();
   resetCommandStore();
@@ -44,14 +48,10 @@ export function handleSessionExpired(): void {
 }
 
 export function handleTransportRestricted(detail: string | null): void {
-  websocketService.disconnect();
-  resetTelemetryStore();
-  resetCommandStore();
   clearAuthSession('TRANSPORT_RESTRICTED');
-  setConnectionStatus('TRANSPORT_RESTRICTED');
   authError.value =
     detail ??
-    'Controller enforces TLS transport security (DEC-SEC-01) before authenticated endpoints are permitted.';
+    'Controller enforces TLS transport security (DEC-SEC-01) before authenticated admin and control endpoints are permitted.';
 }
 
 /**
@@ -107,13 +107,17 @@ export async function initializeApplication(): Promise<void> {
 
     if (!aStatus.authenticatedEndpointsPermitted) {
       handleTransportRestricted(
-        `Transport security mode is ${aStatus.transportSecurityMode}. Local TLS certificate provisioning is required before authentication.`,
+        `Transport security mode is ${aStatus.transportSecurityMode}. Local TLS certificate provisioning is required for admin sign-in and pump control; read-only monitoring remains available.`,
       );
+      await hydrateDashboardTelemetry(true);
+      websocketService.connect();
       return;
     }
 
     if (sStatus.setupRequired || !aStatus.initialSetupCompleted) {
       clearAuthSession('SETUP_REQUIRED');
+      await hydrateDashboardTelemetry(true);
+      websocketService.connect();
       return;
     }
 
@@ -134,11 +138,15 @@ export async function initializeApplication(): Promise<void> {
     } catch (err) {
       if (isApiClientError(err) && err.appError.category === 'TRANSPORT_RESTRICTED') {
         handleTransportRestricted(err.appError.detail);
+        await hydrateDashboardTelemetry(true);
+        websocketService.connect();
         return;
       }
     }
 
     clearAuthSession('UNAUTHENTICATED');
+    await hydrateDashboardTelemetry(true);
+    websocketService.connect();
   } catch (err) {
     websocketService.disconnect();
     clearAuthSession('CONNECTION_UNAVAILABLE');
@@ -271,6 +279,8 @@ export async function logoutSession(): Promise<void> {
     resetCommandStore();
     resetConnectionStore();
     clearAuthSession('UNAUTHENTICATED');
-    pushToast('Signed out', 'info', 'Your local session has been closed.');
+    pushToast('Signed out', 'info', 'Switched to public read-only monitoring mode.');
+    void hydrateDashboardTelemetry(true);
+    websocketService.connect();
   }
 }

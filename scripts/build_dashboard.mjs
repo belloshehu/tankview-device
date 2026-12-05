@@ -59,7 +59,7 @@ function formatKiB(bytes) {
 }
 
 console.log('[TankView Build] Step 1/5: Typechecking & building production dashboard...');
-execSync('npm run typecheck && npm run build', {
+execSync('npx tsc --noEmit && npx vite build', {
   cwd: DASHBOARD_DIR,
   stdio: 'inherit',
   env: { ...process.env, VITE_MOCK_MODE: 'false', NODE_ENV: 'production' },

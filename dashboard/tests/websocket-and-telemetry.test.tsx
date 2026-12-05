@@ -15,7 +15,7 @@ import {
   resetConnectionStore,
   STALE_THRESHOLD_MS,
 } from '../src/stores/connectionStore';
-import { ConnectionIndicator } from '../src/components/ui';
+import { ConnectionIndicator, SourceIndicator } from '../src/components/ui';
 
 describe('WebSocket telemetry store, sequence/bootId resync, and staleness detection', () => {
   beforeEach(() => {
@@ -141,5 +141,46 @@ describe('WebSocket telemetry store, sequence/bootId resync, and staleness detec
 
     render(<ConnectionIndicator status="STALE_DATA" ageMs={18000} />);
     expect(screen.getByText(/Stale/i)).toBeTruthy();
+  });
+
+  it('merges compact ESP32 WebSocket frames without losing sourceClassification or crashing SourceIndicator', () => {
+    applyWsEnvelope({
+      version: 1,
+      type: 'telemetry',
+      topic: 'sensor.measurement',
+      sequence: 1,
+      bootId: 'boot-881',
+      timestamp: 1796463148,
+      uptimeMs: 275000,
+      data: {
+        sensorType: 'FLOAT_SWITCH',
+        valid: false,
+        waterLevelPct: null,
+        highLevelActive: false,
+      },
+    });
+    expect(sensorStatus.value?.primarySensor).toBe('FLOAT_SWITCH');
+    expect(sensorStatus.value?.sourceClassification).toBe('UNKNOWN');
+
+    applyWsEnvelope({
+      version: 1,
+      type: 'telemetry',
+      topic: 'pump.status',
+      sequence: 2,
+      bootId: 'boot-881',
+      timestamp: 1796463149,
+      uptimeMs: 276000,
+      data: {
+        state: 'DISABLED',
+        commandedRelayState: 'OFF',
+        verifiedPumpState: 'UNKNOWN',
+        runtimeSec: 0,
+      },
+    });
+    expect(pumpStatus.value?.pumpState).toBe('DISABLED');
+    expect(pumpStatus.value?.verifiedPhysicalPumpState).toBe('UNKNOWN');
+
+    render(<SourceIndicator source={sensorStatus.value!.sourceClassification} ageMs={0} />);
+    expect(screen.getByText(/Unknown/i)).toBeTruthy();
   });
 });

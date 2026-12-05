@@ -1,4 +1,5 @@
 import type { JSX } from 'preact';
+import { CalendarClock, Clock } from 'lucide-preact';
 import type {
   PredictionModelState,
   PredictionSummaryData,
@@ -31,21 +32,21 @@ function explainModel(pred: PredictionSummaryData): string {
     case 'UNTRAINED':
     case 'COLLECTING_DATA':
     case 'LEARNING':
-      return `Learning normal filling behaviour (${pred.learningSampleCount} of ${pred.minRequiredSamples} validated samples collected).`;
+      return `Learning (${pred.learningSampleCount}/${pred.minRequiredSamples} samples).`;
     case 'READY':
       return pred.expectedFillingDurationSec !== null
-        ? `Expected filling duration: approximately ${formatDurationSec(pred.expectedFillingDurationSec)}.`
-        : 'Prediction model ready for advisory estimates.';
+        ? `Est. fill: ~${formatDurationSec(pred.expectedFillingDurationSec)}.`
+        : 'Model ready (advisory).';
     case 'DEGRADED':
-      return 'Sensor degraded or limited samples; displaying advisory estimate with wider uncertainty.';
+      return 'Limited data; wider uncertainty.';
     case 'STALE':
-      return 'Model estimate is stale and requires fresh validated fill cycles.';
+      return 'Stale — needs new fill cycles.';
     case 'INVALIDATED':
-      return 'Model invalidated after configuration or sensor change; re-learning required.';
+      return 'Re-learning after config change.';
     case 'DISABLED':
-      return 'Predictive estimation is currently disabled.';
+      return 'Predictions disabled.';
     default:
-      return 'Prediction unavailable because insufficient valid data exists.';
+      return 'Insufficient data.';
   }
 }
 
@@ -94,32 +95,33 @@ export function TimeToFullCard({
 
   return (
     <div
-      class="rounded-xl border p-3.5 space-y-1.5 text-xs"
+      class="rounded-xl border p-2.5 space-y-1 text-xs"
       style={{ borderColor: 'var(--tv-border)', backgroundColor: 'var(--tv-surface-subtle)' }}
     >
       <div class="flex items-center justify-between gap-2">
-        <span class="font-semibold" style={{ color: 'var(--tv-text)' }}>
-          Estimated Time to Full
+        <span class="inline-flex items-center gap-1 text-[11px] font-medium" style={{ color: 'var(--tv-text-muted)' }}>
+          <Clock size={12} aria-hidden="true" />
+          Time to Full
         </span>
         <SourceIndicator source={etaSec !== null ? 'ESTIMATED' : 'UNKNOWN'} />
       </div>
-      <div class="text-lg font-bold" style={{ color: 'var(--tv-text)' }}>
+      <div class="text-sm font-semibold" style={{ color: 'var(--tv-text)' }}>
         {etaSec !== null ? formatDurationSec(etaSec) : 'Unavailable'}
       </div>
       {prediction?.estimatedTimeToFullLowerSec && prediction?.estimatedTimeToFullUpperSec && (
         <div style={{ color: 'var(--tv-text-secondary)' }}>
-          Range: {formatDurationSec(prediction.estimatedTimeToFullLowerSec)} –{' '}
+          {formatDurationSec(prediction.estimatedTimeToFullLowerSec)} –{' '}
           {formatDurationSec(prediction.estimatedTimeToFullUpperSec)}
         </div>
       )}
       {projectedClock && (
         <div style={{ color: 'var(--tv-text-secondary)' }}>
-          Approx. completion: <strong>{projectedClock}</strong> (advisory, not guaranteed)
+          ~<strong>{projectedClock}</strong>
         </div>
       )}
       {prediction && (
         <div class="text-[11px]" style={{ color: 'var(--tv-text-muted)' }}>
-          Estimate age: {formatDurationSec(prediction.estimateAgeSec)}
+          Age: {formatDurationSec(prediction.estimateAgeSec)}
         </div>
       )}
     </div>
@@ -146,16 +148,17 @@ export function NextRefillCard({
 
   return (
     <div
-      class="rounded-xl border p-3.5 space-y-1.5 text-xs"
+      class="rounded-xl border p-2.5 space-y-1 text-xs"
       style={{ borderColor: 'var(--tv-border)', backgroundColor: 'var(--tv-surface-subtle)' }}
     >
       <div class="flex items-center justify-between gap-2">
-        <span class="font-semibold" style={{ color: 'var(--tv-text)' }}>
-          Estimated Next Refill
+        <span class="inline-flex items-center gap-1 text-[11px] font-medium" style={{ color: 'var(--tv-text-muted)' }}>
+          <CalendarClock size={12} aria-hidden="true" />
+          Next Refill
         </span>
         <SourceIndicator source={refillSec !== null ? 'ESTIMATED' : 'UNKNOWN'} />
       </div>
-      <div class="text-lg font-bold" style={{ color: 'var(--tv-text)' }}>
+      <div class="text-sm font-semibold" style={{ color: 'var(--tv-text)' }}>
         {hasLowerUpper
           ? `${formatDurationSec(prediction!.estimatedTimeToRefillLowerSec)} – ${formatDurationSec(prediction!.estimatedTimeToRefillUpperSec)}`
           : refillSec !== null
@@ -164,10 +167,10 @@ export function NextRefillCard({
       </div>
       <div style={{ color: 'var(--tv-text-secondary)' }}>
         {refillSec === null
-          ? 'Insufficient validated depletion cycles.'
+          ? 'Need more cycles.'
           : hasSyncedClock && !hasLowerUpper
-            ? `Approx. ${formatClientTimeMs((systemTime.wallClockEpochSec! + refillSec) * 1000, timeFormat.value)}`
-            : 'Duration-based interval (advisory)'}
+            ? `~${formatClientTimeMs((systemTime.wallClockEpochSec! + refillSec) * 1000, timeFormat.value)}`
+            : 'Advisory'}
       </div>
     </div>
   );
@@ -187,8 +190,7 @@ export function PredictiveSummaryCard({
 
   return (
     <Card
-      title="Predictive Intelligence Summary"
-      subtitle="Explainable statistical estimates — strictly advisory; physical predictive pumping is disabled"
+      title="Predictions"
       headerRight={
         <div class="flex flex-wrap items-center gap-1.5">
           {prediction && (
@@ -200,18 +202,18 @@ export function PredictiveSummaryCard({
     >
       {!prediction ? (
         <p class="text-xs" style={{ color: 'var(--tv-text-muted)' }}>
-          PredictionEngine telemetry unavailable.
+          Unavailable.
         </p>
       ) : (
         <div class="space-y-4">
-          <p class="text-xs sm:text-sm" style={{ color: 'var(--tv-text-secondary)' }}>
+          <p class="text-xs" style={{ color: 'var(--tv-text-secondary)' }}>
             {explainModel(prediction)}
           </p>
 
           {(prediction.overallState === 'LEARNING' || prediction.overallState === 'COLLECTING_DATA') && (
             <div class="space-y-1 text-xs">
               <div class="flex justify-between">
-                <label for="tv-learning-progress">Learning Sample Progress</label>
+                <label for="tv-learning-progress">Learning</label>
                 <span>
                   {prediction.learningSampleCount} / {prediction.minRequiredSamples} cycles
                 </span>
@@ -233,25 +235,25 @@ export function PredictiveSummaryCard({
 
           <dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t text-xs" style={{ borderColor: 'var(--tv-border)' }}>
             <div>
-              <dt style={{ color: 'var(--tv-text-muted)' }}>Expected Fill Duration</dt>
+              <dt style={{ color: 'var(--tv-text-muted)' }}>Est. Fill</dt>
               <dd class="font-semibold mt-0.5">{formatDurationSec(prediction.expectedFillingDurationSec)}</dd>
             </div>
             <div>
-              <dt style={{ color: 'var(--tv-text-muted)' }}>Est. Net Fill Rate</dt>
+              <dt style={{ color: 'var(--tv-text-muted)' }}>Fill Rate</dt>
               <dd class="font-semibold mt-0.5">
                 {prediction.estimatedNetFillRateLpm !== null
                   ? `${formatNumber(prediction.estimatedNetFillRateLpm, 1)} L/min`
-                  : 'Unavailable'}
+                  : '—'}
               </dd>
             </div>
             <div>
-              <dt style={{ color: 'var(--tv-text-muted)' }}>Samples / Revision</dt>
+              <dt style={{ color: 'var(--tv-text-muted)' }}>Samples</dt>
               <dd class="font-semibold mt-0.5">
-                {prediction.learningSampleCount} (rev {prediction.modelRevision})
+                {prediction.learningSampleCount} (r{prediction.modelRevision})
               </dd>
             </div>
             <div>
-              <dt style={{ color: 'var(--tv-text-muted)' }}>Model Age</dt>
+              <dt style={{ color: 'var(--tv-text-muted)' }}>Age</dt>
               <dd class="font-semibold mt-0.5">{formatDurationSec(prediction.modelAgeSec ?? prediction.estimateAgeSec)}</dd>
             </div>
           </dl>

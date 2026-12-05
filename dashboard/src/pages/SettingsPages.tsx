@@ -147,9 +147,8 @@ export function SettingsHubPage(): JSX.Element {
   return (
     <div class="space-y-6">
       <PageHeader
-        title="Controller Settings"
-        description="Authoritative ESP32 configuration, guided calibration, user access control, and sanitized backup."
-        badge={<StatusIndicator tone="neutral" label={`Config Rev #${configRevision.value ?? '—'}`} />}
+        title="Settings"
+        badge={<StatusIndicator tone="neutral" label={`Rev #${configRevision.value ?? '—'}`} />}
       />
 
       <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -234,8 +233,7 @@ export function SensorSettingsPage(): JSX.Element {
     <div class="space-y-6">
       <PageHeader
         title="Sensor Selection"
-        description="Configure active primary and optional secondary water-level sensors."
-        actions={<Button variant="secondary" size="sm" onClick={() => navigate('/settings')}>Back to Settings</Button>}
+        actions={<Button variant="secondary" size="sm" onClick={() => navigate('/settings')}>Back</Button>}
       />
 
       <SettingsFormShell
@@ -381,8 +379,7 @@ export function TankGeometrySettingsPage(): JSX.Element {
     <div class="space-y-6">
       <PageHeader
         title="Tank Geometry"
-        description="Configure tank shape and dimensions used by firmware TankModel to map depth to volume."
-        actions={<Button variant="secondary" size="sm" onClick={() => navigate('/settings')}>Back to Settings</Button>}
+        actions={<Button variant="secondary" size="sm" onClick={() => navigate('/settings')}>Back</Button>}
       />
 
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -525,8 +522,7 @@ export function PumpSettingsPage(): JSX.Element {
     <div class="space-y-6">
       <PageHeader
         title="Pump & Safety Settings"
-        description="Sensor-adapted pump automation thresholds and bounded safety runtime limits."
-        actions={<Button variant="secondary" size="sm" onClick={() => navigate('/settings')}>Back to Settings</Button>}
+        actions={<Button variant="secondary" size="sm" onClick={() => navigate('/settings')}>Back</Button>}
       />
 
       {isFloat && (
@@ -638,9 +634,8 @@ export function EnergySettingsPage(): JSX.Element {
   return (
     <div class="space-y-6">
       <PageHeader
-        title="Energy & Electricity Tariff Settings"
-        description="Configure motor power rating and local electricity tariff for estimated kWh and cost analytics."
-        actions={<Button variant="secondary" size="sm" onClick={() => navigate('/settings')}>Back to Settings</Button>}
+        title="Energy & Tariff"
+        actions={<Button variant="secondary" size="sm" onClick={() => navigate('/settings')}>Back</Button>}
       />
 
       <Alert variant="info" title="No Hardcoded Tariff & No Electrical Sensor Installed">
@@ -771,7 +766,6 @@ export function NetworkSettingsPage(): JSX.Element {
     <div class="space-y-6">
       <PageHeader
         title="Connectivity & Wi-Fi"
-        description="Redacted local network configuration, asynchronous Wi-Fi scanning, mDNS, and NTP status."
         actions={
           <div class="flex items-center gap-2">
             {canEdit && (
@@ -985,8 +979,7 @@ export function UserManagementPage(): JSX.Element {
   return (
     <div class="space-y-6">
       <PageHeader
-        title="Users & Security Audit"
-        description="Local RBAC user administration (max 8 users, last-admin protected) and redacted security audit log."
+        title="Users & Audit"
         actions={
           <div class="flex items-center gap-2">
             {canManage && (
@@ -1139,9 +1132,8 @@ export function StorageBackupPage(): JSX.Element {
   return (
     <div class="space-y-6">
       <PageHeader
-        title="Storage & Sanitized Config Backup"
-        description="On-device LittleFS/NVS storage diagnostics and export-only sanitized configuration backup."
-        actions={<Button variant="secondary" size="sm" onClick={() => navigate('/settings')}>Back to Settings</Button>}
+        title="Storage & Backup"
+        actions={<Button variant="secondary" size="sm" onClick={() => navigate('/settings')}>Back</Button>}
       />
 
       {loading && !storage ? (

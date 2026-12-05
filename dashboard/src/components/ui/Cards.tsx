@@ -30,25 +30,25 @@ export function Card({
     >
       {(title || headerRight) && (
         <header
-          class="flex items-start justify-between gap-3 px-4 py-3 border-b"
+          class="flex items-center justify-between gap-2 px-3.5 py-2 border-b"
           style={{ borderColor: 'var(--tv-border)' }}
         >
           <div class="min-w-0">
             {title && (
-              <h2 class="text-sm font-semibold truncate" style={{ color: 'var(--tv-text)' }}>
+              <h2 class="text-xs font-semibold uppercase tracking-wide truncate" style={{ color: 'var(--tv-text)' }}>
                 {title}
               </h2>
             )}
             {subtitle && (
-              <p class="text-xs mt-0.5" style={{ color: 'var(--tv-text-muted)' }}>
+              <p class="text-[11px] mt-0.5" style={{ color: 'var(--tv-text-muted)' }}>
                 {subtitle}
               </p>
             )}
           </div>
-          {headerRight && <div class="shrink-0 flex items-center gap-2">{headerRight}</div>}
+          {headerRight && <div class="shrink-0 flex items-center gap-1.5">{headerRight}</div>}
         </header>
       )}
-      <div class={padded ? 'p-4' : ''}>{children}</div>
+      <div class={padded ? 'p-3.5' : ''}>{children}</div>
     </section>
   );
 }
@@ -74,39 +74,43 @@ export function MetricCard({
 }: MetricCardProps): JSX.Element {
   return (
     <div
-      class="rounded-xl border p-4 flex flex-col gap-2"
+      class="rounded-xl border p-2.5 flex flex-col gap-1"
       style={{
         backgroundColor: 'var(--tv-surface)',
         borderColor: 'var(--tv-border)',
         boxShadow: 'var(--tv-shadow-sm)',
       }}
     >
-      <div class="flex items-center justify-between gap-2">
-        <span class="text-xs font-medium uppercase tracking-wide" style={{ color: 'var(--tv-text-muted)' }}>
+      <div class="flex items-center justify-between gap-1.5">
+        <span class="text-[11px] font-medium truncate" style={{ color: 'var(--tv-text-muted)' }}>
           {label}
         </span>
         {icon && (
-          <span aria-hidden="true" style={{ color: 'var(--tv-text-secondary)' }}>
+          <span aria-hidden="true" class="shrink-0" style={{ color: 'var(--tv-text-muted)' }}>
             {icon}
           </span>
         )}
       </div>
 
-      <div class="text-2xl font-bold tracking-tight" style={{ color: 'var(--tv-text)' }}>
+      <div class="text-sm font-semibold tracking-tight truncate" style={{ color: 'var(--tv-text)' }}>
         {value}
       </div>
 
-      <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-        {detail && (
-          <span class="text-xs" style={{ color: 'var(--tv-text-secondary)' }}>
-            {detail}
-          </span>
-        )}
-        <div class="flex items-center gap-1.5 ml-auto">
-          {source && <SourceIndicator source={source} ageMs={ageMs} />}
-          {badge}
+      {(detail || source || badge) && (
+        <div class="flex flex-wrap items-center justify-between gap-1 pt-0.5">
+          {detail && (
+            <span class="text-[11px] truncate" style={{ color: 'var(--tv-text-secondary)' }}>
+              {detail}
+            </span>
+          )}
+          {(source || badge) && (
+            <div class="flex items-center gap-1 ml-auto">
+              {source && <SourceIndicator source={source} ageMs={ageMs} />}
+              {badge}
+            </div>
+          )}
         </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -120,16 +124,16 @@ export interface PageHeaderProps {
 
 export function PageHeader({ title, description, badge, actions }: PageHeaderProps): JSX.Element {
   return (
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3.5">
       <div class="min-w-0">
         <div class="flex flex-wrap items-center gap-2">
-          <h1 class="text-xl sm:text-2xl font-bold tracking-tight" style={{ color: 'var(--tv-text)' }}>
+          <h1 class="text-base sm:text-lg font-semibold tracking-tight" style={{ color: 'var(--tv-text)' }}>
             {title}
           </h1>
           {badge}
         </div>
         {description && (
-          <p class="text-sm mt-1" style={{ color: 'var(--tv-text-secondary)' }}>
+          <p class="text-xs mt-0.5" style={{ color: 'var(--tv-text-secondary)' }}>
             {description}
           </p>
         )}

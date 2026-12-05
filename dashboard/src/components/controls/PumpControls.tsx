@@ -55,18 +55,17 @@ export function OperatingModeSelector({
       }
     >
       <Select
-        label="Operating Mode"
+        label="Mode"
         value={pump?.operatingMode ?? 'OFF'}
         disabled={disabled || pendingMode}
         onChange={(v) => void handleModeChange(v)}
         options={[
-          { value: 'OFF', label: 'OFF — Pump disabled' },
-          { value: 'AUTOMATIC', label: 'AUTOMATIC — Sensor-driven hysteresis' },
-          { value: 'MANUAL', label: 'MANUAL — Operator bounded runtime' },
-          { value: 'SERVICE', label: 'SERVICE — Maintenance supervision' },
-          { value: 'PREDICTIVE', label: 'PREDICTIVE — Disabled (DEC-SEC-04 physical lock)', disabled: true },
+          { value: 'OFF', label: 'OFF' },
+          { value: 'AUTOMATIC', label: 'AUTOMATIC' },
+          { value: 'MANUAL', label: 'MANUAL' },
+          { value: 'SERVICE', label: 'SERVICE' },
+          { value: 'PREDICTIVE', label: 'PREDICTIVE (Disabled)', disabled: true },
         ]}
-        helperText="Mode transitions wait for authoritative CommandGateway confirmation."
       />
     </PermissionGuard>
   );
@@ -78,16 +77,13 @@ export function CommandStatus({
   commands: readonly TrackedCommand[];
 }): JSX.Element {
   return (
-    <Card
-      title="Command Execution Feedback"
-      subtitle="Tracks RECEIVED -> QUEUED -> EXECUTING -> COMPLETED / REJECTED / EXPIRED / FAILED"
-    >
+    <Card title="Commands">
       <DataTable
         caption="Recent controller commands"
         rows={commands}
         rowKey={(c) => c.commandId}
-        emptyTitle="No commands submitted yet"
-        emptyDescription="Pump and safety commands submitted in this session appear here with authoritative backend status."
+        emptyTitle="No commands yet"
+        emptyDescription="Submitted commands appear here."
         columns={[
           { key: 'id', header: 'ID', render: (c) => <span class="font-mono text-xs">{c.commandId}</span> },
           { key: 'label', header: 'Command', render: (c) => c.label },
@@ -178,28 +174,25 @@ export function PumpControlPanel({
   };
 
   return (
-    <Card
-      title="Authorized Pump Controls"
-      subtitle="Bounded manual start requires deliberate confirmation; stop executes immediately"
-    >
+    <Card title="Pump Controls">
       <div class="space-y-4">
         <PermissionGuard
           permission="PUMP_START"
           fallback={
-            <Alert variant="info" title="Read-Only Operator Access">
-              Your assigned role cannot submit pump start, stop, or mode commands.
-            </Alert>
+            <p class="text-xs" style={{ color: 'var(--tv-text-muted)' }}>
+              Sign in with operator access to control the pump.
+            </p>
           }
         >
           {startBlockedReason && (
-            <Alert variant="warning" title="Manual Start Currently Restricted">
+            <Alert variant="warning" title="Start Restricted">
               {startBlockedReason}
             </Alert>
           )}
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
             <Input
-              label={`Bounded Manual Runtime (minutes, max ${Math.floor(maxManualSec / 60)}m)`}
+              label={`Runtime (min, max ${Math.floor(maxManualSec / 60)}m)`}
               type="number"
               value={durationMinutes}
               onInput={setDurationMinutes}
@@ -230,8 +223,7 @@ export function PumpControlPanel({
           </div>
 
           <p class="text-[11px]" style={{ color: 'var(--tv-text-muted)' }}>
-            Note: The browser Stop button sends a network command and is <strong>not</strong> an independent hardware
-            emergency stop. Independent local safety interlocks remain active on the ESP32 at all times.
+            Network stop only — <strong>not</strong> an independent hardware emergency stop.
           </p>
         </PermissionGuard>
 

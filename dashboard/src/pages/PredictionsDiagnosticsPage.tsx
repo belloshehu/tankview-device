@@ -1,6 +1,6 @@
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useState } from 'preact/hooks';
-import { RefreshCw, RotateCcw } from 'lucide-preact';
+import { Gauge, Layers, RefreshCw, RotateCcw, Sparkles, Target } from 'lucide-preact';
 import {
   Alert,
   Button,
@@ -98,19 +98,18 @@ export function PredictionsDiagnosticsPage(): JSX.Element {
   };
 
   return (
-    <div class="space-y-6">
+    <div class="space-y-4">
       <PageHeader
         title="Predictive Intelligence Diagnostics"
-        description="Explainable statistical model readiness, evaluation accuracy (MAE), drift indicators, and learning controls."
         actions={
           <div class="flex items-center gap-2">
             <Button variant="secondary" size="sm" onClick={() => void loadAll()}>
-              <RefreshCw size={15} />
+              <RefreshCw size={14} />
               Refresh
             </Button>
             {canReset && (
               <Button variant="danger" size="sm" onClick={() => setConfirmReset(true)}>
-                <RotateCcw size={15} />
+                <RotateCcw size={14} />
                 Reset Learned Models
               </Button>
             )}
@@ -119,48 +118,49 @@ export function PredictionsDiagnosticsPage(): JSX.Element {
       />
 
       <Alert variant="info" title="Advisory Only — Physical Predictive Pumping Disabled">
-        Predictive intelligence provides explainable filling and refill estimates only. Physical predictive pumping
-        remains disabled (<code>physicalPredictivePumpingEnabled = false</code>), and prediction never overrides
-        independent safety interlocks.
+        Estimates never override safety interlocks.
       </Alert>
 
-      {error && <Alert variant="danger" title="Diagnostics Error">{error}</Alert>}
+      {error && <Alert variant="danger" title="Error">{error}</Alert>}
 
       {loading && !summary ? (
-        <LoadingSpinner label="Loading predictive model diagnostics..." />
+        <LoadingSpinner label="Loading models..." />
       ) : (
         <>
-          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div class="grid grid-cols-2 xl:grid-cols-4 gap-2.5">
             <MetricCard
-              label="Overall Model State"
+              label="State"
+              icon={<Sparkles size={14} />}
               value={summary?.overallState ?? 'UNKNOWN'}
-              detail={`Revision #${summary?.modelRevision ?? 0} · Age ${fmtSec(models?.modelAgeSec)}`}
+              detail={`r${summary?.modelRevision ?? 0} · ${fmtSec(models?.modelAgeSec)}`}
               badge={<StatusIndicator tone={modelTone(summary?.overallState ?? 'UNKNOWN')} label={summary?.overallState ?? 'UNKNOWN'} />}
             />
             <MetricCard
-              label="Learning Progress"
+              label="Samples"
+              icon={<Layers size={14} />}
               value={
                 summary ? `${summary.learningSampleCount} / ${summary.minRequiredSamples}` : '—'
               }
-              detail="Validated completed sessions required for readiness"
+              detail="Valid cycles"
             />
             <MetricCard
               label="Duration MAE"
+              icon={<Target size={14} />}
               value={
                 diagnostics?.durationMaeSec !== null && diagnostics?.durationMaeSec !== undefined
-                  ? `${diagnostics.durationMaeSec.toFixed(1)} s`
-                  : 'Insufficient Data'
+                  ? `${diagnostics.durationMaeSec.toFixed(1)}s`
+                  : 'N/A'
               }
               detail={
                 diagnostics?.durationNormalizedMaePct !== null && diagnostics?.durationNormalizedMaePct !== undefined
-                  ? `Normalized MAE: ${diagnostics.durationNormalizedMaePct.toFixed(1)}%`
-                  : 'Requires evaluated sessions'
+                  ? `Norm: ${diagnostics.durationNormalizedMaePct.toFixed(1)}%`
+                  : 'Needs cycles'
               }
             />
             <MetricCard
-              label="Confidence Score"
+              label="Confidence"
+              icon={<Gauge size={14} />}
               value={summary ? `${summary.confidenceScorePct.toFixed(0)}%` : '—'}
-              detail={`Level: ${summary?.confidenceLevel ?? 'UNAVAILABLE'}`}
               badge={
                 <StatusIndicator
                   tone={summary?.confidenceLevel === 'HIGH' ? 'success' : summary?.confidenceLevel === 'MODERATE' ? 'info' : 'warning'}
@@ -170,54 +170,54 @@ export function PredictionsDiagnosticsPage(): JSX.Element {
             />
           </div>
 
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <Card title="Subsystem Model Readiness" subtitle="Each predictive estimator adapts to the installed sensor capability.">
-              <dl class="space-y-3 text-sm">
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+            <Card title="Models">
+              <dl class="space-y-2.5 text-xs">
                 <div class="flex items-center justify-between gap-2">
-                  <dt style={{ color: 'var(--tv-text-muted)' }}>Filling Duration Estimator</dt>
+                  <dt style={{ color: 'var(--tv-text-muted)' }}>Fill Duration</dt>
                   <dd><StatusIndicator tone={modelTone(models?.durationModelState ?? 'UNKNOWN')} label={models?.durationModelState ?? 'UNKNOWN'} /></dd>
                 </div>
                 <div class="flex items-center justify-between gap-2">
-                  <dt style={{ color: 'var(--tv-text-muted)' }}>Net Fill Rate Estimator</dt>
+                  <dt style={{ color: 'var(--tv-text-muted)' }}>Net Fill Rate</dt>
                   <dd><StatusIndicator tone={modelTone(models?.rateModelState ?? 'UNKNOWN')} label={models?.rateModelState ?? 'UNKNOWN'} /></dd>
                 </div>
                 <div class="flex items-center justify-between gap-2">
-                  <dt style={{ color: 'var(--tv-text-muted)' }}>Float Cycle Estimator</dt>
+                  <dt style={{ color: 'var(--tv-text-muted)' }}>Float Cycle</dt>
                   <dd><StatusIndicator tone={modelTone(models?.floatModelState ?? 'UNKNOWN')} label={models?.floatModelState ?? 'UNKNOWN'} /></dd>
                 </div>
                 <div class="flex items-center justify-between gap-2">
-                  <dt style={{ color: 'var(--tv-text-muted)' }}>Consumption / Depletion Estimator</dt>
+                  <dt style={{ color: 'var(--tv-text-muted)' }}>Depletion</dt>
                   <dd><StatusIndicator tone={modelTone(models?.consumptionModelState ?? 'UNKNOWN')} label={models?.consumptionModelState ?? 'UNKNOWN'} /></dd>
                 </div>
               </dl>
             </Card>
 
-            <Card title="Drift, Anomalies & Core 0 Compute Timing" subtitle="Runs asynchronously on Core 0 without blocking Core 1 pump safety.">
-              <dl class="space-y-3 text-sm">
+            <Card title="Drift & Timing">
+              <dl class="space-y-2.5 text-xs">
                 <div class="flex items-center justify-between gap-2">
-                  <dt style={{ color: 'var(--tv-text-muted)' }}>Model Drift Detected</dt>
+                  <dt style={{ color: 'var(--tv-text-muted)' }}>Model Drift</dt>
                   <dd>
                     <StatusIndicator
                       tone={diagnostics?.modelDriftDetected ? 'warning' : 'success'}
-                      label={diagnostics?.modelDriftDetected ? 'Drift Flagged' : 'Stable'}
+                      label={diagnostics?.modelDriftDetected ? 'Flagged' : 'Stable'}
                     />
                   </dd>
                 </div>
                 <div class="flex items-center justify-between gap-2">
-                  <dt style={{ color: 'var(--tv-text-muted)' }}>Increasing Filling Duration</dt>
+                  <dt style={{ color: 'var(--tv-text-muted)' }}>Fill Dur. Up</dt>
                   <dd>
                     <StatusIndicator
                       tone={diagnostics?.increasingFillingDuration ? 'warning' : 'neutral'}
-                      label={diagnostics?.increasingFillingDuration ? 'Detected' : 'Normal'}
+                      label={diagnostics?.increasingFillingDuration ? 'Yes' : 'Normal'}
                     />
                   </dd>
                 </div>
                 <div class="flex items-center justify-between gap-2">
-                  <dt style={{ color: 'var(--tv-text-muted)' }}>Declining Net Fill Rate</dt>
+                  <dt style={{ color: 'var(--tv-text-muted)' }}>Fill Rate Down</dt>
                   <dd>
                     <StatusIndicator
                       tone={diagnostics?.decliningNetFillRate ? 'warning' : 'neutral'}
-                      label={diagnostics?.decliningNetFillRate ? 'Detected' : 'Normal'}
+                      label={diagnostics?.decliningNetFillRate ? 'Yes' : 'Normal'}
                     />
                   </dd>
                 </div>

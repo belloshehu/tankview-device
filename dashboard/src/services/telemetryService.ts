@@ -18,7 +18,7 @@ import type {
   SystemTimeData,
   WaterLevelHistoryItem,
 } from '../types/telemetry';
-import { hasPermission } from '../stores/authStore';
+import { canViewPermission, hasPermission, isAuthenticated } from '../stores/authStore';
 import { seedFloatTransitionHistory, seedLevelHistory } from '../stores/chartStore';
 import { markDataFresh } from '../stores/connectionStore';
 import {
@@ -48,14 +48,15 @@ let inflightHydration: Promise<void> | null = null;
 
 async function safeFetch<T>(path: string, onSuccess: (data: T) => void): Promise<void> {
   try {
-    const data = await apiRequest<T>(path);
+    const data = await apiRequest<T>(path, { skipAuthHooks: !isAuthenticated.value });
     onSuccess(data);
   } catch (err) {
     if (
       isApiClientError(err) &&
-      (err.appError.category === 'UNAUTHORIZED' ||
-        err.appError.category === 'TRANSPORT_RESTRICTED' ||
-        err.appError.category === 'NETWORK_UNAVAILABLE')
+      (err.appError.category === 'NETWORK_UNAVAILABLE' ||
+        (isAuthenticated.value &&
+          (err.appError.category === 'UNAUTHORIZED' ||
+            err.appError.category === 'TRANSPORT_RESTRICTED')))
     ) {
       throw err;
     }
@@ -74,7 +75,7 @@ export async function hydrateDashboardTelemetry(seedCharts = true): Promise<void
     try {
       const jobs: Array<Promise<void>> = [];
 
-      if (hasPermission('DEVICE_READ')) {
+      if (canViewPermission('DEVICE_READ')) {
         jobs.push(
           safeFetch<DeviceConfigResponse>('/api/v1/config', (d) => {
             deviceConfig.value = d;
@@ -84,14 +85,14 @@ export async function hydrateDashboardTelemetry(seedCharts = true): Promise<void
           }),
         );
       }
-      if (hasPermission('SENSOR_READ')) {
+      if (canViewPermission('SENSOR_READ')) {
         jobs.push(
           safeFetch<SensorStatusData>('/api/v1/sensors/status', (d) => {
             updateSensorSnapshot(d, 0, Date.now(), false);
           }),
         );
       }
-      if (hasPermission('PUMP_READ')) {
+      if (canViewPermission('PUMP_READ')) {
         jobs.push(
           safeFetch<PumpStatusData>('/api/v1/pump/status', (d) => {
             pumpStatus.value = d;
@@ -101,7 +102,7 @@ export async function hydrateDashboardTelemetry(seedCharts = true): Promise<void
           }),
         );
       }
-      if (hasPermission('SAFETY_READ')) {
+      if (canViewPermission('SAFETY_READ')) {
         jobs.push(
           safeFetch<SafetyStatusData>('/api/v1/safety/status', (d) => {
             safetyStatus.value = d;
@@ -115,7 +116,7 @@ export async function hydrateDashboardTelemetry(seedCharts = true): Promise<void
           }),
         );
       }
-      if (hasPermission('PREDICTION_READ')) {
+      if (canViewPermission('PREDICTION_READ')) {
         jobs.push(
           safeFetch<PredictionSummaryData>('/api/v1/predictions', (d) => {
             predictionSummary.value = d;
@@ -129,7 +130,7 @@ export async function hydrateDashboardTelemetry(seedCharts = true): Promise<void
           }),
         );
       }
-      if (hasPermission('STATISTICS_READ')) {
+      if (canViewPermission('STATISTICS_READ')) {
         jobs.push(
           safeFetch<StatisticsSummaryData>('/api/v1/statistics', (d) => {
             statisticsSummary.value = d;
@@ -156,7 +157,7 @@ export async function hydrateDashboardTelemetry(seedCharts = true): Promise<void
       const activePrimary = sensorStatus.value?.primarySensor;
       const followUps: Array<Promise<void>> = [];
 
-      if (activePrimary && activePrimary !== 'NONE' && hasPermission('SENSOR_READ')) {
+      if (activePrimary && activePrimary !== 'NONE' && canViewPermission('SENSOR_READ')) {
         followUps.push(
           safeFetch<CalibrationSensorSummary>(`/api/v1/calibration/${activePrimary}`, (d) => {
             activeCalibration.value = d;
@@ -164,7 +165,7 @@ export async function hydrateDashboardTelemetry(seedCharts = true): Promise<void
         );
       }
 
-      if (seedCharts && hasPermission('HISTORY_READ')) {
+      if (seedCharts && canViewPermission('HISTORY_READ')) {
         if (activePrimary === 'FLOAT_SWITCH') {
           followUps.push(
             safeFetch<HistoryPageResponse<FloatTransitionHistoryItem>>(

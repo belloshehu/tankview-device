@@ -51,6 +51,38 @@ export function StaleDataIndicator({
   );
 }
 
+function plainFaultMessage(
+  topFault: FaultSummaryItem | undefined,
+  safety: SafetyStatusData | null,
+): string {
+  const code = (topFault?.code ?? '').toUpperCase();
+  if (code.includes('OVERFLOW')) return 'Tank overflow protection triggered. Pump stopped.';
+  if (code.includes('DRY_RUN')) return 'Low water flow detected. Pump stopped to prevent dry run.';
+  if (code.includes('MAX_RUNTIME')) return 'Pump stopped after reaching its maximum run time.';
+  if (code.includes('FLT_CHATTER') || code.includes('FLOAT')) {
+    return 'Float sensor signal is unstable. Check the float switch wiring.';
+  }
+  if (code.includes('ALL_SENS') || code.includes('SENS_OFF')) {
+    return 'Water level sensor is offline. Check the sensor connection.';
+  }
+  if (code.includes('HEAP_CRIT') || code.includes('HEAP_WARN')) {
+    return 'Controller memory is low. Restart the device if issues continue.';
+  }
+  if (code.includes('STOR_FAIL')) return 'Device storage needs attention.';
+  if (code.includes('LCD_COMM')) return 'Controller screen is not responding.';
+  if (code.includes('PROD_LOCKED')) return 'Pump output is locked off for safety.';
+  if (code.includes('INST_UNVER')) return 'Initial setup verification is not complete yet.';
+  if (topFault?.correctiveAction && topFault.correctiveAction !== 'NONE') {
+    return topFault.correctiveAction;
+  }
+  if (safety?.requiredCorrectiveAction && safety.requiredCorrectiveAction !== 'NONE') {
+    return safety.requiredCorrectiveAction;
+  }
+  return safety?.lockoutActive
+    ? 'Pump is locked off for safety until the issue is resolved.'
+    : 'Check the Safety tab for details.';
+}
+
 export function FaultAlertBanner({
   safety,
   faults,
@@ -68,9 +100,13 @@ export function FaultAlertBanner({
   const isCritical =
     Boolean(safety?.lockoutActive) ||
     safety?.highestFaultSeverity === 'CRITICAL' ||
-    active.some((f) => f.severity === 'CRITICAL');
+    safety?.highestFaultSeverity === 'CRIT' ||
+    active.some((f) => f.severity === 'CRITICAL' || f.severity === 'CRIT');
 
   const unacknowledged = active.filter((f) => !f.acknowledged);
+  const topFault = active[0];
+  const extraCount = Math.max(0, active.length - 1);
+  const summaryText = plainFaultMessage(topFault, safety);
 
   const handleAck = async () => {
     setAckBusy(true);
@@ -85,60 +121,43 @@ export function FaultAlertBanner({
     setResetConfirmOpen(false);
   };
 
+  const title = safety?.lockoutActive
+    ? 'Safety Lockout Active'
+    : active.length === 1
+      ? '1 System Alert'
+      : `${active.length} System Alerts`;
+
   return (
-    <div class="space-y-2">
-      {/* Persistent non-flashing critical/active safety banner (WCAG 2.3.1 compliant) */}
-      <Alert
-        variant={isCritical ? 'danger' : 'warning'}
-        title={
-          safety?.lockoutActive
-            ? `SAFETY LOCKOUT ACTIVE (${safety.safetyState})`
-            : `${active.length} Active Fault(s) · Highest Severity: ${safety?.highestFaultSeverity ?? 'WARNING'}`
-        }
-      >
-        <div class="space-y-2">
-          <div>
-            {safety?.rejectionReason && safety.rejectionReason !== 'NONE' && (
-              <span class="mr-2">
-                <strong>Condition:</strong> {safety.rejectionReason}
+    <div>
+      {/* Persistent non-flashing safety alert banner (WCAG 2.3.1 compliant) */}
+      <Alert variant={isCritical ? 'danger' : 'warning'} title={title}>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="text-xs">
+            {summaryText}
+            {extraCount > 0 && (
+              <span class="ml-1.5 opacity-80">
+                (+{extraCount} more)
               </span>
             )}
-            {safety?.requiredCorrectiveAction && safety.requiredCorrectiveAction !== 'NONE' && (
-              <span>
-                <strong>Action:</strong> {safety.requiredCorrectiveAction}
-              </span>
-            )}
-          </div>
+          </p>
 
-          {active.length > 0 && (
-            <ul class="list-disc pl-4 space-y-0.5 text-xs">
-              {active.slice(0, 3).map((f) => (
-                <li key={f.faultId}>
-                  <strong class="font-mono">{f.code}</strong> ({f.severity}
-                  {f.latched ? ', latched' : ''}
-                  {f.acknowledged ? ', acknowledged' : ''}): {f.correctiveAction}
-                </li>
-              ))}
-            </ul>
-          )}
-
-          <div class="flex flex-wrap items-center gap-2 pt-1">
+          <div class="flex flex-wrap items-center gap-2">
             {unacknowledged.length > 0 && (
               <PermissionGuard permission="FAULT_ACKNOWLEDGE">
                 <Button variant="secondary" size="sm" loading={ackBusy} onClick={() => void handleAck()}>
-                  Acknowledge Fault(s)
+                  Acknowledge Fault
                 </Button>
               </PermissionGuard>
             )}
             {safety?.lockoutActive && safety.recoveryEligible && (
               <PermissionGuard permission="FAULT_RESET_REQUEST">
                 <Button variant="danger" size="sm" onClick={() => setResetConfirmOpen(true)}>
-                  Request Lockout Reset
+                  Reset Lockout
                 </Button>
               </PermissionGuard>
             )}
-            <a href="#/safety" class="text-xs font-semibold underline ml-auto">
-              Inspect Safety Details
+            <a href="#/safety" class="text-xs font-semibold underline">
+              View details
             </a>
           </div>
         </div>
@@ -169,8 +188,7 @@ export function SafetySummary({
 
   return (
     <Card
-      title="Safety Interlock Summary"
-      subtitle="Independent ESP32 Core 1 protection remains active regardless of dashboard state"
+      title="Safety"
       headerRight={
         <StatusIndicator
           label={safety?.lockoutActive ? 'LOCKOUT' : safety?.safetyState ?? 'UNKNOWN'}
@@ -195,33 +213,33 @@ export function SafetySummary({
             {safety?.requiredCorrectiveAction && safety.requiredCorrectiveAction !== 'NONE'
               ? safety.requiredCorrectiveAction
               : isNormal
-                ? 'All active software and hardware safety interlocks report normal operation.'
-                : 'Review active restrictions before operating pump.'}
+                ? 'All interlocks normal.'
+                : 'Active safety restriction.'}
           </span>
         </div>
 
         <dl class="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2 border-t" style={{ borderColor: 'var(--tv-border)' }}>
           <div>
-            <dt style={{ color: 'var(--tv-text-muted)' }}>Start / Continue Auth</dt>
+            <dt style={{ color: 'var(--tv-text-muted)' }}>Pump Auth</dt>
             <dd class="font-semibold mt-0.5">
               {safety
-                ? `${safety.startAuthorized ? 'Start OK' : 'Start Blocked'} · ${safety.continueRunningAuthorized ? 'Run OK' : 'Stop Req'}`
+                ? `${safety.startAuthorized ? 'Start OK' : 'Blocked'} · ${safety.continueRunningAuthorized ? 'Run OK' : 'Stop'}`
                 : 'Unavailable'}
             </dd>
           </div>
           <div>
-            <dt style={{ color: 'var(--tv-text-muted)' }}>Active Faults</dt>
+            <dt style={{ color: 'var(--tv-text-muted)' }}>Faults</dt>
             <dd class="font-semibold mt-0.5">
               {safety ? `${safety.activeFaultCount} (${safety.highestFaultSeverity})` : 'Unavailable'}
             </dd>
           </div>
           <div>
-            <dt style={{ color: 'var(--tv-text-muted)' }}>Independent Overflow HW</dt>
+            <dt style={{ color: 'var(--tv-text-muted)' }}>Overflow HW</dt>
             <dd class="font-semibold mt-0.5 inline-flex items-center gap-1">
               {capabilities?.independentOverflowHwAvailable ? (
                 <>
                   <CheckCircle2 size={12} style={{ color: 'var(--tv-success)' }} aria-hidden="true" />
-                  Available
+                  Yes
                 </>
               ) : (
                 'Not wired'
@@ -229,20 +247,20 @@ export function SafetySummary({
             </dd>
           </div>
           <div>
-            <dt style={{ color: 'var(--tv-text-muted)' }}>Restart Restriction</dt>
+            <dt style={{ color: 'var(--tv-text-muted)' }}>Restart Wait</dt>
             <dd class="font-semibold mt-0.5">
               {safety ? formatDurationSec(safety.restartRestrictionRemainingSec) : 'Unavailable'}
             </dd>
           </div>
           <div>
-            <dt style={{ color: 'var(--tv-text-muted)' }}>Max Runtime Cap</dt>
+            <dt style={{ color: 'var(--tv-text-muted)' }}>Max Runtime</dt>
             <dd class="font-semibold mt-0.5">
               {safety ? formatDurationSec(safety.maxPermittedRuntimeSec) : 'Unavailable'}
             </dd>
           </div>
           <div>
-            <dt style={{ color: 'var(--tv-text-muted)' }}>Safety Bypass</dt>
-            <dd class="font-semibold mt-0.5">Never permitted</dd>
+            <dt style={{ color: 'var(--tv-text-muted)' }}>Bypass</dt>
+            <dd class="font-semibold mt-0.5">Never</dd>
           </div>
         </dl>
       </div>

@@ -121,9 +121,16 @@ export function LoginPage(): JSX.Element {
         </form>
 
         <div
-          class="pt-3 border-t flex items-center justify-between text-xs"
+          class="pt-3 border-t flex items-center justify-between gap-2 flex-wrap text-xs"
           style={{ borderColor: 'var(--tv-border)' }}
         >
+          <a
+            href="#/overview"
+            class="inline-flex items-center gap-1.5 font-medium underline"
+            style={{ color: 'var(--tv-text-secondary)' }}
+          >
+            &larr; Back to Live Monitoring
+          </a>
           <a
             href="#/recovery"
             class="inline-flex items-center gap-1.5 font-medium underline"

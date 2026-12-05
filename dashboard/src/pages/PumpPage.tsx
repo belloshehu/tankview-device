@@ -35,15 +35,12 @@ export function PumpPage(): JSX.Element {
 
   return (
     <div class="space-y-5">
-      <PageHeader
-        title="Pump Monitoring & Control"
-        description="Authoritative pump state, bounded manual control, mode selection, and CommandGateway execution tracking."
-      />
+      <PageHeader title="Pump" description="Live state and controls." />
 
       <FaultAlertBanner safety={safety} faults={faults} />
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <Card title="Live Pump & Inlet Pipe">
+        <Card title="Pump & Inlet">
           <div class="space-y-4">
             <PumpVisualization pump={pump} connectionStatus={conn} animationsEnabled={animEnabled} />
             <WaterFlowPipe

@@ -1,6 +1,6 @@
 import type { CommandStatusData } from '../types/commands';
 import type { WsEnvelope, WsTopic } from '../types/telemetry';
-import { currentUser, isAuthenticated } from '../stores/authStore';
+import { authState, currentUser, isAuthenticated } from '../stores/authStore';
 import { applyCommandStatusUpdate } from '../stores/commandStore';
 import {
   clockTickMs,
@@ -22,6 +22,7 @@ class WebSocketService {
   private mockUnsubscribe: (() => void) | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private stalenessTimer: ReturnType<typeof setInterval> | null = null;
+  private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
   private intentionalClose = false;
   private onResync: ResyncCallback | null = null;
   private onSessionExpired: SessionExpiredCallback | null = null;
@@ -31,7 +32,27 @@ class WebSocketService {
     this.onSessionExpired = hooks.onSessionExpired ?? null;
   }
 
+  private canConnect(): boolean {
+    const s = authState.value;
+    return s !== 'INITIALIZING' && s !== 'CONNECTION_UNAVAILABLE';
+  }
+
   private getAllowedTopics(): WsTopic[] {
+    if (!isAuthenticated.value) {
+      return [
+        'device.status',
+        'sensor.measurement',
+        'sensor.health',
+        'sensor.selection',
+        'pump.status',
+        'pump.session',
+        'safety.status',
+        'fault.active',
+        'fault.event',
+        'prediction.status',
+        'prediction.estimate',
+      ];
+    }
     const perms = currentUser.value?.permissions ?? [];
     const topics: WsTopic[] = ['device.status', 'configuration.changed', 'command.result'];
     if (perms.includes('SENSOR_READ')) {
@@ -62,7 +83,7 @@ class WebSocketService {
   }
 
   connect(): void {
-    if (!isAuthenticated.value) {
+    if (!this.canConnect()) {
       return;
     }
     this.intentionalClose = false;
@@ -70,7 +91,7 @@ class WebSocketService {
     this.startStalenessClock();
 
     if (__ENABLE_MOCKS__) {
-      this.connectMock();
+      void this.connectMock();
       return;
     }
 
@@ -86,6 +107,7 @@ class WebSocketService {
 
       ws.onopen = () => {
         setConnectionStatus('CONNECTED');
+        this.startKeepalive();
         const topics = this.getAllowedTopics();
         try {
           ws.send(JSON.stringify({ action: 'subscribe', topics }));
@@ -101,12 +123,13 @@ class WebSocketService {
 
       ws.onclose = (event: CloseEvent) => {
         this.socket = null;
+        this.stopKeepalive();
         if (this.intentionalClose) {
           setConnectionStatus('DISCONNECTED');
           return;
         }
         // RFC 6455 policy violation (1008) or custom 4401/4403 indicates session revocation/expiry
-        if (event.code === 1008 || event.code === 4401 || event.code === 4403) {
+        if (isAuthenticated.value && (event.code === 1008 || event.code === 4401 || event.code === 4403)) {
           setConnectionStatus('SESSION_EXPIRED');
           this.onSessionExpired?.();
           return;
@@ -129,7 +152,7 @@ class WebSocketService {
     }
     setConnectionStatus('CONNECTING');
     const { mockBackend } = await import('../mocks/mockBackend');
-    if (this.intentionalClose || !isAuthenticated.value) return;
+    if (this.intentionalClose || !this.canConnect()) return;
 
     this.mockUnsubscribe = mockBackend.subscribeWs((frame) => {
       this.handleEnvelope(frame);
@@ -142,6 +165,7 @@ class WebSocketService {
     this.intentionalClose = true;
     this.clearReconnectTimer();
     this.stopStalenessClock();
+    this.stopKeepalive();
 
     if (this.mockUnsubscribe) {
       this.mockUnsubscribe();
@@ -171,7 +195,7 @@ class WebSocketService {
   private handleEnvelope(frame: WsEnvelope): void {
     if (frame.type === 'error') {
       const code = String((frame.data as { code?: unknown }).code ?? '');
-      if (code === 'SESSION_EXPIRED' || code === 'UNAUTHORIZED') {
+      if (isAuthenticated.value && (code === 'SESSION_EXPIRED' || code === 'SESSION_EXPIRED_OR_REVOKED' || code === 'UNAUTHORIZED')) {
         this.disconnect();
         setConnectionStatus('SESSION_EXPIRED');
         this.onSessionExpired?.();
@@ -190,7 +214,7 @@ class WebSocketService {
   }
 
   private scheduleReconnect(): void {
-    if (this.intentionalClose || !isAuthenticated.value) return;
+    if (this.intentionalClose || !this.canConnect()) return;
     const attempt = reconnectAttempt.value;
     const baseSec = BACKOFF_SCHEDULE_SEC[Math.min(attempt, BACKOFF_SCHEDULE_SEC.length - 1)] ?? 30;
     const jitterFactor = 0.8 + Math.random() * 0.4;
@@ -202,10 +226,30 @@ class WebSocketService {
 
     this.clearReconnectTimer();
     this.reconnectTimer = setTimeout(() => {
-      if (!this.intentionalClose && isAuthenticated.value) {
+      if (!this.intentionalClose && this.canConnect()) {
         this.connect();
       }
     }, delaySec * 1000);
+  }
+
+  private startKeepalive(): void {
+    this.stopKeepalive();
+    this.keepaliveTimer = setInterval(() => {
+      if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+        try {
+          this.socket.send(JSON.stringify({ action: 'ping' }));
+        } catch {
+          // Ignore send failures; onclose triggers reconnect
+        }
+      }
+    }, 20000);
+  }
+
+  private stopKeepalive(): void {
+    if (this.keepaliveTimer) {
+      clearInterval(this.keepaliveTimer);
+      this.keepaliveTimer = null;
+    }
   }
 
   private clearReconnectTimer(): void {

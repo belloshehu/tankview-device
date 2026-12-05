@@ -44,7 +44,7 @@ export function StatusIndicator({
   tone = 'neutral',
   title,
 }: StatusIndicatorProps): JSX.Element {
-  const style = TONE_STYLES[tone];
+  const style = TONE_STYLES[tone] ?? TONE_STYLES.neutral;
   const Icon =
     tone === 'success'
       ? CheckCircle2
@@ -104,8 +104,8 @@ export function SourceIndicator({ source, ageMs }: SourceIndicatorProps): JSX.El
     },
   };
 
-  const cfg = meta[source];
-  const style = TONE_STYLES[cfg.tone];
+  const cfg = meta[source] ?? meta.UNKNOWN;
+  const style = TONE_STYLES[cfg.tone] ?? TONE_STYLES.neutral;
   const Icon = cfg.Icon;
   const ageSuffix = ageMs !== undefined && ageMs !== null ? ` · ${formatAgeMs(ageMs)}` : '';
 
@@ -270,8 +270,8 @@ export function ConnectionIndicator({
     TRANSPORT_RESTRICTED: { label: 'TLS Required', tone: 'danger', Icon: ShieldAlert },
   };
 
-  const cfg = map[status];
-  const style = TONE_STYLES[cfg.tone];
+  const cfg = map[status] ?? map.DISCONNECTED;
+  const style = TONE_STYLES[cfg.tone] ?? TONE_STYLES.neutral;
   const Icon = cfg.Icon;
 
   return (

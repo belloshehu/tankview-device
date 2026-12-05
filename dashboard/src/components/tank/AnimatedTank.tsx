@@ -222,6 +222,7 @@ export function AnimatedTank({
   const clipId = `tv-tank-clip-${uid}`;
   const hatchId = `tv-tank-hatch-${uid}`;
   const gradId = `tv-tank-grad-${uid}`;
+  const glassId = `tv-tank-glass-${uid}`;
 
   const isDisconnected = connectionStatus === 'DISCONNECTED' || connectionStatus === 'SESSION_EXPIRED';
   const isEstimated = source === 'ESTIMATED';
@@ -299,8 +300,13 @@ export function AnimatedTank({
             <line x1="0" y1="0" x2="0" y2="10" stroke="var(--tv-estimated)" stroke-width="2.5" stroke-opacity="0.45" />
           </pattern>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="var(--tv-primary)" stop-opacity="0.72" />
-            <stop offset="100%" stop-color="var(--tv-primary)" stop-opacity="0.94" />
+            <stop offset="0%" stop-color="var(--tv-primary)" stop-opacity="0.68" />
+            <stop offset="100%" stop-color="var(--tv-primary)" stop-opacity="0.88" />
+          </linearGradient>
+          <linearGradient id={glassId} x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22" />
+            <stop offset="35%" stop-color="#ffffff" stop-opacity="0.06" />
+            <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
           </linearGradient>
         </defs>
 
@@ -329,13 +335,14 @@ export function AnimatedTank({
           width={innerW * 0.5}
           height="10"
           rx="4"
-          fill="var(--tv-surface-subtle)"
+          fill="var(--tv-text-muted)"
+          fill-opacity="0.16"
           stroke="var(--tv-border-strong)"
           stroke-width="2"
         />
 
-        {/* Tank Background */}
-        <g fill="var(--tv-surface-subtle)" stroke="none">
+        {/* Transparent Tank Body (subtle gray tint to indicate transparency) */}
+        <g fill="var(--tv-text-muted)" fill-opacity="0.12" stroke="none">
           {tankShapeElement()}
         </g>
 
@@ -408,6 +415,16 @@ export function AnimatedTank({
               />
             </g>
           )}
+
+          {/* Subtle glass reflection streak to reinforce transparent wall */}
+          <rect
+            x={innerX}
+            y={innerY}
+            width={innerW * 0.28}
+            height={innerH}
+            fill={`url(#${glassId})`}
+            pointer-events="none"
+          />
         </g>
 
         {/* Tank Outer Outline */}
@@ -420,7 +437,7 @@ export function AnimatedTank({
                 ? 'var(--tv-warning)'
                 : 'var(--tv-border-strong)'
           }
-          stroke-width="3"
+          stroke-width="2.5"
         >
           {tankShapeElement()}
         </g>
@@ -444,7 +461,7 @@ export function AnimatedTank({
             height="44"
             rx="10"
             fill="var(--tv-surface)"
-            fill-opacity="0.9"
+            fill-opacity="0.82"
             stroke="var(--tv-border)"
             stroke-width="1"
           />

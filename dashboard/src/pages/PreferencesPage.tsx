@@ -46,8 +46,8 @@ export function PreferencesPage(): JSX.Element {
   return (
     <div class="space-y-5">
       <PageHeader
-        title="Display Preferences"
-        description="Browser-local display preferences. No credentials or session tokens are stored in browser storage."
+        title="Preferences"
+        description="Local display settings."
       />
 
       <Card

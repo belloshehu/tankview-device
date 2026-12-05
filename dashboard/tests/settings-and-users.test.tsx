@@ -47,7 +47,7 @@ describe('Phase 13 Predictions Diagnostics, Fault History, Settings, Users & Bac
       expect(screen.getByText(/DRY_RUN_SUSPECTED/i)).toBeTruthy();
     });
 
-    const sevSelect = screen.getByLabelText(/Filter by Severity/i) as HTMLSelectElement;
+    const sevSelect = screen.getByLabelText(/^Severity$/i) as HTMLSelectElement;
     fireEvent.change(sevSelect, { target: { value: 'CRITICAL' } });
 
     await waitFor(() => {

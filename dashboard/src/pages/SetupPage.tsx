@@ -185,6 +185,19 @@ export function SetupPage(): JSX.Element {
             Complete Administrator Setup
           </Button>
         </form>
+
+        <div
+          class="pt-3 border-t text-xs"
+          style={{ borderColor: 'var(--tv-border)' }}
+        >
+          <a
+            href="#/overview"
+            class="inline-flex items-center gap-1.5 font-medium underline"
+            style={{ color: 'var(--tv-text-secondary)' }}
+          >
+            &larr; Back to Live Monitoring
+          </a>
+        </div>
       </div>
     </AuthLayout>
   );

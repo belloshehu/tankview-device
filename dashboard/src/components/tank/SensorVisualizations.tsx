@@ -18,15 +18,15 @@ import { Alert, Card, MeasurementValue, SensorStatus, SourceIndicator, StatusInd
 function describeFloatMode(mode?: FloatControlMode): string {
   switch (mode) {
     case 'CABLE_HYSTERESIS':
-      return 'Cable hysteresis float (mechanically spans fill-start and full-stop levels)';
+      return 'Cable Hysteresis';
     case 'FIXED_HIGH_LEVEL':
-      return 'Fixed high-level stop switch only (does not measure low threshold independently)';
+      return 'Fixed High';
     case 'FIXED_LOW_LEVEL':
-      return 'Fixed low-level demand switch only (does not measure full stop independently)';
+      return 'Fixed Low';
     case 'SUPPLEMENTARY':
-      return 'Supplementary threshold switch backing a continuous sensor';
+      return 'Supplementary';
     default:
-      return 'Single binary float switch (discrete threshold only)';
+      return 'Binary Float';
   }
 }
 
@@ -53,8 +53,7 @@ export function FloatSwitchVisualization({
 
   return (
     <Card
-      title="Float Switch Sensor (Factory Default)"
-      subtitle="Discrete binary switching status — continuous %, depth, and volume are never fabricated"
+      title="Float Switch"
       headerRight={<SensorStatus sensor={sensor} />}
     >
       <div class="space-y-3 text-xs">
@@ -63,55 +62,53 @@ export function FloatSwitchVisualization({
             label={formatFloatState(sensor.floatSwitchState)}
             tone={isReached ? 'success' : isBelow ? 'warning' : 'neutral'}
           />
-          {fillingRequested && <StatusIndicator label="Filling Requested" tone="info" />}
+          {fillingRequested && <StatusIndicator label="Fill Requested" tone="info" />}
           {stopRequested && <StatusIndicator label="Stop Requested" tone="success" />}
           <StatusIndicator
             label={
               (sensor.installationVerified ?? calibration?.installationVerified)
-                ? 'Installation Verified'
-                : 'Installation Unverified'
+                ? 'Verified'
+                : 'Unverified'
             }
             tone={(sensor.installationVerified ?? calibration?.installationVerified) ? 'success' : 'warning'}
           />
         </div>
 
-        <p style={{ color: 'var(--tv-text-secondary)' }}>{describeFloatMode(mode)}</p>
-
         <dl class="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2 border-t" style={{ borderColor: 'var(--tv-border)' }}>
           <div>
-            <dt style={{ color: 'var(--tv-text-muted)' }}>Configured Role</dt>
-            <dd class="font-semibold mt-0.5">{sensor.floatRole ?? 'PRIMARY_THRESHOLD'}</dd>
+            <dt style={{ color: 'var(--tv-text-muted)' }}>Mode</dt>
+            <dd class="font-semibold mt-0.5">{describeFloatMode(mode)}</dd>
           </div>
           <div>
-            <dt style={{ color: 'var(--tv-text-muted)' }}>Last Switch Transition</dt>
-            <dd class="font-semibold mt-0.5">{lastTransitionText ?? 'No transition recorded'}</dd>
+            <dt style={{ color: 'var(--tv-text-muted)' }}>Last Switch</dt>
+            <dd class="font-semibold mt-0.5">{lastTransitionText ?? '—'}</dd>
           </div>
           <div>
-            <dt style={{ color: 'var(--tv-text-muted)' }}>Current Pump Runtime</dt>
+            <dt style={{ color: 'var(--tv-text-muted)' }}>Pump Runtime</dt>
             <dd class="font-semibold mt-0.5">
               {pump ? formatDurationSec(pump.currentSessionDurationSec) : 'Unavailable'}
             </dd>
           </div>
           <div>
-            <dt style={{ color: 'var(--tv-text-muted)' }}>Expected Fill Duration</dt>
+            <dt style={{ color: 'var(--tv-text-muted)' }}>Est. Fill Time</dt>
             <dd class="font-semibold mt-0.5">
               {prediction?.expectedFillingDurationSec !== null &&
               prediction?.expectedFillingDurationSec !== undefined
                 ? formatDurationSec(prediction.expectedFillingDurationSec)
-                : 'Learning / Unavailable'}
+                : '—'}
             </dd>
           </div>
           <div>
-            <dt style={{ color: 'var(--tv-text-muted)' }}>Learned Refill Cycle</dt>
+            <dt style={{ color: 'var(--tv-text-muted)' }}>Refill Cycle</dt>
             <dd class="font-semibold mt-0.5">
               {prediction?.expectedRefillCycleSec !== null &&
               prediction?.expectedRefillCycleSec !== undefined
                 ? formatDurationSec(prediction.expectedRefillCycleSec)
-                : 'Unavailable'}
+                : '—'}
             </dd>
           </div>
           <div>
-            <dt style={{ color: 'var(--tv-text-muted)' }}>Measurement Age</dt>
+            <dt style={{ color: 'var(--tv-text-muted)' }}>Age</dt>
             <dd class="font-semibold mt-0.5">{formatAgeMs(sensor.measurementAgeMs)}</dd>
           </div>
         </dl>
@@ -133,14 +130,13 @@ export function ReedSensorVisualization({
 
   return (
     <Card
-      title="Resistive Reed Ladder (Discrete Steps)"
-      subtitle="Step-quantized water level with explicit lower and upper step bounds"
+      title="Resistive Reed Ladder"
       headerRight={<SensorStatus sensor={sensor} />}
     >
       <div class="space-y-3 text-xs">
         {!isCalibrated && (
           <Alert variant="warning" title="Calibration Required">
-            Reed ladder calibration is incomplete. Continuous level values are withheld until calibrated.
+            Calibrate reed steps before reading level %.
           </Alert>
         )}
 
@@ -207,14 +203,13 @@ export function PressureSensorVisualization({
 
   return (
     <Card
-      title="Hydrostatic Pressure Sensor (HX710B)"
-      subtitle="Calibrated backend depth and geometry-mapped volume (zero frontend raw-ADC conversion)"
+      title="Pressure Sensor (HX710B)"
       headerRight={<SensorStatus sensor={sensor} />}
     >
       <div class="space-y-3 text-xs">
         {!isCalibrated && (
-          <Alert variant="warning" title="Calibration Incomplete or Invalid">
-            Hydrostatic pressure calibration is required before depth and volume readings can be trusted.
+          <Alert variant="warning" title="Calibration Required">
+            Calibrate pressure sensor before reading depth/volume.
           </Alert>
         )}
 

@@ -39,13 +39,10 @@ export function MonitoringPage(): JSX.Element {
 
   return (
     <div class="space-y-5">
-      <PageHeader
-        title="Live Tank & Sensor Monitoring"
-        description="Detailed live vessel visualization, sensor diagnostics, and real-time trend stream."
-      />
+      <PageHeader title="Monitoring" description="Live tank and sensor status." />
 
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <Card className="lg:col-span-5" title="Animated Vessel State">
+        <Card className="lg:col-span-5" title="Tank">
           <AnimatedTank
             geometry={cfg?.tank?.geometry ?? 'VERTICAL_CYLINDER'}
             depthPct={validMeasured ? (sensor!.waterDepthPct ?? sensor!.waterLevelPct) : (pred?.estimatedWaterLevelPct ?? null)}

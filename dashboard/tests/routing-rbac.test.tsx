@@ -14,17 +14,23 @@ describe('Protected routing and Role-Based Access Control (RBAC)', () => {
     clearAuthSession('UNAUTHENTICATED');
   });
 
-  it('redirects unauthenticated users from protected routes to /login while allowing /recovery', () => {
-    expect(resolveActiveRoute('/overview').routeId).toBe('login');
-    expect(resolveActiveRoute('/pump').routeId).toBe('login');
+  it('allows unauthenticated access to public monitoring routes while redirecting admin routes to /login', () => {
+    expect(resolveActiveRoute('/overview').routeId).toBe('overview');
+    expect(resolveActiveRoute('/monitoring').routeId).toBe('monitoring');
+    expect(resolveActiveRoute('/pump').routeId).toBe('pump');
+    expect(resolveActiveRoute('/safety').routeId).toBe('safety');
     expect(resolveActiveRoute('/recovery').routeId).toBe('recovery');
+    expect(resolveActiveRoute('/settings').routeId).toBe('login');
+    expect(resolveActiveRoute('/settings/users').routeId).toBe('login');
+    expect(resolveActiveRoute('/diagnostics').routeId).toBe('login');
   });
 
-  it('forces SETUP_REQUIRED users to /setup regardless of hash path', async () => {
+  it('keeps public monitoring accessible during SETUP_REQUIRED while redirecting auth/admin routes to /setup', async () => {
     mockBackend.setSetupCompleted(false);
     await initializeApplication();
-    expect(resolveActiveRoute('/overview').routeId).toBe('setup');
+    expect(resolveActiveRoute('/overview').routeId).toBe('overview');
     expect(resolveActiveRoute('/login').routeId).toBe('setup');
+    expect(resolveActiveRoute('/settings').routeId).toBe('setup');
   });
 
   it('denies VIEWER access to Diagnostics and Settings routes and hides unauthorized nav links', async () => {

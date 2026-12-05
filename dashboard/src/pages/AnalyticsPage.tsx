@@ -1,6 +1,6 @@
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useState } from 'preact/hooks';
-import { Download, RefreshCw } from 'lucide-preact';
+import { BarChart3, Download, Droplets, Power, RefreshCw, Timer } from 'lucide-preact';
 import {
   Alert,
   Button,
@@ -218,10 +218,9 @@ export function AnalyticsPage(): JSX.Element {
   ];
 
   return (
-    <div class="space-y-6">
+    <div class="space-y-4">
       <PageHeader
         title="Historical Analytics"
-        description="Bounded on-device history, filling duration trends, observed net depletion, and estimated pump energy."
         actions={
           <div class="flex flex-wrap items-end gap-2">
             <Select
@@ -234,18 +233,18 @@ export function AnalyticsPage(): JSX.Element {
               options={
                 wallClockSynced
                   ? [
-                      { value: 'recent', label: 'Recent Bounded Window (<=50)' },
-                      { value: 'daily', label: 'Daily Window (Synced Clock)' },
-                      { value: 'weekly', label: 'Weekly Window (Synced Clock)' },
-                      { value: 'monthly', label: 'Monthly Window (Synced Clock)' },
+                      { value: 'recent', label: 'Recent (<=50)' },
+                      { value: 'daily', label: 'Daily' },
+                      { value: 'weekly', label: 'Weekly' },
+                      { value: 'monthly', label: 'Monthly' },
                     ]
                   : [
-                      { value: 'recent', label: 'Sequence / Boot Window (Clock Unsynced)' },
+                      { value: 'recent', label: 'Boot / Seq (Unsynced)' },
                     ]
               }
             />
             <Button variant="secondary" size="sm" onClick={() => void loadAnalytics(windowKey, sessionCursor)}>
-              <RefreshCw size={15} />
+              <RefreshCw size={14} />
               Refresh
             </Button>
           </div>
@@ -255,46 +254,43 @@ export function AnalyticsPage(): JSX.Element {
       {(!wallClockSynced || summary?.hasUnsyncedRecords) && (
         <Alert variant="warning" title="Wall-Clock Synchronization Notice">
           {!wallClockSynced
-            ? 'Controller wall-clock time is unsynchronized. Records are ordered deterministically by boot ID and sequence number; calendar grouping is disabled to avoid fabricated timestamps.'
-            : 'Some historical records in this window were captured before wall-clock synchronization and display their boot ID and sequence number honestly.'}
+            ? 'Clock unsynced — ordered by boot ID and sequence.'
+            : 'Some older records predate clock sync (shown by boot/seq).'}
         </Alert>
       )}
 
-      {error && <Alert variant="danger" title="Analytics Query Error">{error}</Alert>}
+      {error && <Alert variant="danger" title="Error">{error}</Alert>}
 
       {loading && !summary ? (
-        <LoadingSpinner label="Loading bounded historical analytics from controller..." />
+        <LoadingSpinner label="Loading analytics..." />
       ) : (
         <>
           {/* Overview KPI Cards */}
-          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div class="grid grid-cols-2 xl:grid-cols-4 gap-2.5">
             <MetricCard
-              label="Pumping Sessions (Scanned)"
+              label="Sessions"
+              icon={<BarChart3 size={14} />}
               value={summary ? `${summary.completedSessions} / ${summary.sessionsScanned}` : '—'}
               detail={
                 summary
-                  ? `${summary.interruptedSessions} interrupted · ${summary.abnormalSessions} abnormal`
+                  ? `${summary.interruptedSessions} int · ${summary.abnormalSessions} abn`
                   : undefined
               }
-              badge={<StatusIndicator tone="info" label="Bounded" />}
             />
             <MetricCard
               label="Median Filling Duration"
+              icon={<Timer size={14} />}
               value={formatDuration(summary?.medianFillingDurationSec)}
               detail={
                 summary?.minFillingDurationSec !== null && summary?.maxFillingDurationSec !== null
-                  ? `Min ${formatDuration(summary?.minFillingDurationSec)} · Max ${formatDuration(summary?.maxFillingDurationSec)}`
-                  : 'No completed filling sessions yet'
+                  ? `${formatDuration(summary?.minFillingDurationSec)}–${formatDuration(summary?.maxFillingDurationSec)}`
+                  : 'No cycles'
               }
             />
             <MetricCard
-              label="Total Commanded Runtime"
+              label="Cmd Runtime"
+              icon={<Power size={14} />}
               value={formatDuration(summary?.totalCommandedRuntimeSec)}
-              detail={
-                summary?.runtimePhysicallyVerified
-                  ? 'Physically verified contactor feedback'
-                  : 'Commanded relay runtime (no contactor sensor)'
-              }
               badge={
                 <StatusIndicator
                   tone={summary?.runtimePhysicallyVerified ? 'success' : 'neutral'}
@@ -303,16 +299,17 @@ export function AnalyticsPage(): JSX.Element {
               }
             />
             <MetricCard
-              label="Observed Net Depletion"
+              label="Net Depletion"
+              icon={<Droplets size={14} />}
               value={
                 summary?.volumetricDepletionAvailable && summary.observedNetDepletionLiters !== null
                   ? `${summary.observedNetDepletionLiters.toFixed(1)} L`
-                  : 'Unavailable'
+                  : 'N/A'
               }
               detail={
                 summary?.volumetricDepletionAvailable
-                  ? `Across ${summary.volumetricObservationCount} pump-OFF intervals`
-                  : 'Requires calibrated volume sensor'
+                  ? `${summary.volumetricObservationCount} intervals`
+                  : 'Needs vol. sensor'
               }
             />
           </div>
@@ -328,12 +325,8 @@ export function AnalyticsPage(): JSX.Element {
           {activeTab === 'levels' && (
             <div id="analytics-panel-levels" role="tabpanel" aria-labelledby="analytics-tab-levels" class="space-y-4">
               <Card
-                title={isFloatOnly ? 'Float Switch Transition History' : 'Water Level Historical Trend'}
-                subtitle={
-                  isFloatOnly
-                    ? 'Binary threshold transitions stored by StorageManager (no fabricated percentage curve).'
-                    : 'Bounded recent water-level observations with wall-clock validity indicators.'
-                }
+                title={isFloatOnly ? 'Float Switch Transition History' : 'Water Level Trend'}
+                subtitle={isFloatOnly ? 'Binary transitions (no fabricated percentage curve).' : undefined}
               >
                 {!isFloatOnly && (
                   <div class="mb-4">

@@ -125,26 +125,27 @@ export function OverviewPage(): JSX.Element {
   return (
     <div class="space-y-5">
       <PageHeader
-        title="Live Monitoring Overview"
-        description={
-          info
-            ? `${info.deviceName} (${info.deviceId}) · Uptime ${formatDurationSec(info.uptimeSec)}`
-            : 'Real-time local monitoring of water tank, pump operation, predictions, and safety interlocks.'
-        }
+        title="Overview"
+        description={info ? `${info.deviceId} · Up ${formatDurationSec(info.uptimeSec)}` : undefined}
         badge={<StaleDataIndicator connectionStatus={conn} ageMs={ageMs} />}
         actions={
           <>
-            {/* WCAG 2.2.2 Pause/Stop/Hide control (label toggles without aria-pressed) */}
-            <Button variant="secondary" size="sm" onClick={toggleAnimationsPaused}>
+            {/* WCAG 2.2.2 Pause/Stop/Hide control */}
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-label={userPaused ? 'Resume Animations' : 'Pause Animations'}
+              onClick={toggleAnimationsPaused}
+            >
               {userPaused ? (
                 <>
                   <Play size={14} aria-hidden="true" />
-                  Resume Animations
+                  Resume
                 </>
               ) : (
                 <>
                   <Pause size={14} aria-hidden="true" />
-                  Pause Animations
+                  Pause
                 </>
               )}
             </Button>
@@ -181,11 +182,7 @@ export function OverviewPage(): JSX.Element {
         <>
           {/* Primary Real-Time Stage: Animated Tank + Pump/Flow + Sensor Panel */}
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <Card
-              className="lg:col-span-5"
-              title="Tank & Pump Live View"
-              subtitle="Browser-rendered SVG synced to authoritative ESP32 telemetry"
-            >
+            <Card className="lg:col-span-5" title="Tank & Pump">
               <div class="space-y-4">
                 <AnimatedTank
                   geometry={cfg?.tank?.geometry ?? 'VERTICAL_CYLINDER'}

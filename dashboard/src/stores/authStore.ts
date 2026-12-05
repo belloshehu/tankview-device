@@ -17,6 +17,16 @@ export const authStatus = signal<AuthStatusResponse | null>(null);
 export const setupStatus = signal<SetupStatusResponse | null>(null);
 export const authError = signal<string | null>(null);
 
+export const PUBLIC_MONITORING_PERMISSIONS: readonly Permission[] = [
+  'DEVICE_READ',
+  'SENSOR_READ',
+  'PUMP_READ',
+  'SAFETY_READ',
+  'HISTORY_READ',
+  'STATISTICS_READ',
+  'PREDICTION_READ',
+];
+
 export const isAuthenticated = computed<boolean>(
   () => authState.value === 'AUTHENTICATED' && currentUser.value !== null,
 );
@@ -31,6 +41,15 @@ export function hasPermission(perm: Permission): boolean {
 
 export function hasAnyPermission(perms: readonly Permission[]): boolean {
   return perms.some((p) => hasPermission(p));
+}
+
+export function canViewPermission(perm: Permission): boolean {
+  if (hasPermission(perm)) return true;
+  return !isAuthenticated.value && PUBLIC_MONITORING_PERMISSIONS.includes(perm);
+}
+
+export function canViewAnyPermission(perms: readonly Permission[]): boolean {
+  return perms.some((p) => canViewPermission(p));
 }
 
 export function setAuthenticatedSession(

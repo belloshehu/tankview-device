@@ -97,7 +97,7 @@ export function LiveWaterLevelChart({
   return (
     <Card
       title="Live Water-Level Trend"
-      subtitle={`Bounded buffer (${samples.length}/${MAX_LIVE_CHART_SAMPLES} samples) · Gaps never interpolated`}
+      subtitle={`${samples.length}/${MAX_LIVE_CHART_SAMPLES} samples`}
       headerRight={
         <div class="flex items-center gap-2 text-[11px]">
           <span class="inline-flex items-center gap-1" style={{ color: 'var(--tv-primary)' }}>
@@ -113,8 +113,8 @@ export function LiveWaterLevelChart({
     >
       {validPoints.length === 0 ? (
         <EmptyState
-          title="Awaiting live water-level samples"
-          description="Recent calibrated sensor or advisory readings will appear here as telemetry frames arrive."
+          title="No level samples yet"
+          description="Readings appear as telemetry arrives."
         />
       ) : (
         <div class="space-y-2">
@@ -230,13 +230,12 @@ export function FloatTransitionTimeline({
   return (
     <Card
       title="Float Switch Transition Timeline"
-      subtitle="Recorded binary switch transitions — continuous water-level curves are never fabricated for float-only installations"
       headerRight={<StatusIndicator label={`${transitions.length} events`} tone="neutral" />}
     >
       {transitions.length === 0 ? (
         <EmptyState
-          title="No float transitions recorded yet"
-          description="Float switch high/low transitions will appear here chronologically as they occur."
+          title="No transitions yet"
+          description="High/low switch events appear here."
         />
       ) : (
         <ol class="space-y-2 text-xs">

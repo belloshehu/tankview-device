@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals';
 import type { Permission } from '../types/auth';
-import { authState, hasAnyPermission } from '../stores/authStore';
+import { authState, hasAnyPermission, isAuthenticated } from '../stores/authStore';
 
 export type RouteId =
   | 'login'
@@ -32,6 +32,7 @@ export interface RouteDefinition {
   path: string;
   title: string;
   publicOnly?: boolean;
+  publicAccess?: boolean;
   requiresAuth?: boolean;
   anyPermission?: readonly Permission[];
 }
@@ -40,31 +41,31 @@ export const ROUTES: readonly RouteDefinition[] = [
   { id: 'login', path: '/login', title: 'Sign In', publicOnly: true },
   { id: 'setup', path: '/setup', title: 'Initial Administrator Setup', publicOnly: true },
   { id: 'recovery', path: '/recovery', title: 'Offline Password Recovery', publicOnly: true },
-  { id: 'overview', path: '/overview', title: 'Overview', requiresAuth: true, anyPermission: ['DEVICE_READ'] },
-  { id: 'monitoring', path: '/monitoring', title: 'Live Monitoring', requiresAuth: true, anyPermission: ['SENSOR_READ'] },
-  { id: 'pump', path: '/pump', title: 'Pump Control', requiresAuth: true, anyPermission: ['PUMP_READ'] },
+  { id: 'overview', path: '/overview', title: 'Overview', publicAccess: true, anyPermission: ['DEVICE_READ'] },
+  { id: 'monitoring', path: '/monitoring', title: 'Live Monitoring', publicAccess: true, anyPermission: ['SENSOR_READ'] },
+  { id: 'pump', path: '/pump', title: 'Pump Status', publicAccess: true, anyPermission: ['PUMP_READ'] },
   {
     id: 'analytics',
     path: '/analytics',
     title: 'Analytics & History',
-    requiresAuth: true,
+    publicAccess: true,
     anyPermission: ['HISTORY_READ', 'STATISTICS_READ'],
   },
   {
     id: 'predictions',
     path: '/predictions',
     title: 'Predictive Intelligence',
-    requiresAuth: true,
+    publicAccess: true,
     anyPermission: ['PREDICTION_READ'],
   },
   {
     id: 'maintenance',
     path: '/maintenance',
     title: 'Predictive Maintenance',
-    requiresAuth: true,
+    publicAccess: true,
     anyPermission: ['PREDICTION_READ'],
   },
-  { id: 'safety', path: '/safety', title: 'Safety & Faults', requiresAuth: true, anyPermission: ['SAFETY_READ'] },
+  { id: 'safety', path: '/safety', title: 'Safety & Faults', publicAccess: true, anyPermission: ['SAFETY_READ'] },
   {
     id: 'settings',
     path: '/settings',
@@ -135,7 +136,7 @@ export const ROUTES: readonly RouteDefinition[] = [
     requiresAuth: true,
     anyPermission: ['SYSTEM_DIAGNOSTICS'],
   },
-  { id: 'preferences', path: '/preferences', title: 'Preferences', requiresAuth: true },
+  { id: 'preferences', path: '/preferences', title: 'Preferences', publicAccess: true },
   { id: 'access-denied', path: '/access-denied', title: 'Access Denied', requiresAuth: true },
 ];
 
@@ -178,28 +179,40 @@ export interface ResolvedRoute {
 
 export function resolveActiveRoute(requestedPath: string): ResolvedRoute {
   const state = authState.value;
+  const signedIn = isAuthenticated.value;
 
-  if (state === 'SETUP_REQUIRED') {
+  if (state === 'CONNECTION_UNAVAILABLE') {
     return {
-      routeId: 'setup',
-      path: '/setup',
-      title: 'Initial Administrator Setup',
+      routeId: 'login',
+      path: '/login',
+      title: 'Controller Unreachable',
       isAuthLayout: true,
     };
   }
 
-  if (
-    state === 'UNAUTHENTICATED' ||
-    state === 'AUTHENTICATING' ||
-    state === 'SESSION_EXPIRED' ||
-    state === 'TRANSPORT_RESTRICTED' ||
-    state === 'CONNECTION_UNAVAILABLE'
-  ) {
+  // Auth pages: accessible when signed out; redirect to /overview when already signed in
+  if (requestedPath === '/login' || requestedPath === '/setup' || requestedPath === '/recovery') {
+    if (signedIn) {
+      return {
+        routeId: 'overview',
+        path: '/overview',
+        title: 'Overview',
+        isAuthLayout: false,
+      };
+    }
     if (requestedPath === '/recovery') {
       return {
         routeId: 'recovery',
         path: '/recovery',
         title: 'Offline Password Recovery',
+        isAuthLayout: true,
+      };
+    }
+    if (requestedPath === '/setup' || state === 'SETUP_REQUIRED') {
+      return {
+        routeId: 'setup',
+        path: '/setup',
+        title: 'Initial Administrator Setup',
         isAuthLayout: true,
       };
     }
@@ -211,16 +224,6 @@ export function resolveActiveRoute(requestedPath: string): ResolvedRoute {
     };
   }
 
-  // Authenticated state: redirect auth-only pages to /overview
-  if (requestedPath === '/login' || requestedPath === '/setup' || requestedPath === '/recovery') {
-    return {
-      routeId: 'overview',
-      path: '/overview',
-      title: 'Overview',
-      isAuthLayout: false,
-    };
-  }
-
   const matched = ROUTES.find((r) => r.path === requestedPath);
   if (!matched) {
     return {
@@ -228,6 +231,42 @@ export function resolveActiveRoute(requestedPath: string): ResolvedRoute {
       path: requestedPath,
       title: 'Page Not Found',
       isAuthLayout: false,
+    };
+  }
+
+  // Public read-only monitoring routes are accessible without signing in
+  if (matched.publicAccess) {
+    if (signedIn && matched.anyPermission && !hasAnyPermission(matched.anyPermission)) {
+      return {
+        routeId: 'access-denied',
+        path: '/access-denied',
+        title: 'Access Denied',
+        isAuthLayout: false,
+      };
+    }
+    return {
+      routeId: matched.id,
+      path: matched.path,
+      title: matched.title,
+      isAuthLayout: false,
+    };
+  }
+
+  // Protected / admin routes require an authenticated session
+  if (!signedIn) {
+    if (state === 'SETUP_REQUIRED') {
+      return {
+        routeId: 'setup',
+        path: '/setup',
+        title: 'Initial Administrator Setup',
+        isAuthLayout: true,
+      };
+    }
+    return {
+      routeId: 'login',
+      path: '/login',
+      title: 'Sign In',
+      isAuthLayout: true,
     };
   }
 

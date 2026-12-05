@@ -1,5 +1,20 @@
 import type { JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
+import {
+  AlertCircle,
+  ArrowDownRight,
+  ArrowUpRight,
+  CheckCircle2,
+  Clock,
+  Database,
+  Droplets,
+  Gauge,
+  Hourglass,
+  Percent,
+  Ruler,
+  Shield,
+  Timer,
+} from 'lucide-preact';
 import type {
   ConnectionStatus,
   DeviceConfigResponse,
@@ -119,7 +134,7 @@ export function PumpVisualization({
         </div>
         {pump && !pump.physicalActivationPermitted && (
           <div class="text-[11px]" style={{ color: 'var(--tv-warning-text)' }}>
-            Physical relay locked OFF (bench safety active)
+            Physical relay locked OFF
           </div>
         )}
       </div>
@@ -226,34 +241,45 @@ export function WaterMetrics({
 
   return (
     <Card
-      title="Live Water Metrics"
-      subtitle="Distinguishes measured tank state from estimated net fill and net depletion rates"
+      title="Water Metrics"
       headerRight={sensor ? <SourceIndicator source={sensor.sourceClassification} ageMs={sensor.measurementAgeMs} /> : undefined}
     >
-      <dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-        <div class="rounded-lg border p-2.5" style={{ borderColor: 'var(--tv-border)' }}>
-          <dt style={{ color: 'var(--tv-text-muted)' }}>Available Volume</dt>
-          <dd class="text-sm font-bold mt-0.5">
-            {isFloat ? 'Not measured (Float)' : <MeasurementValue value={volL} unit=" L" decimals={0} />}
+      <dl class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+        <div class="rounded-lg border p-2" style={{ borderColor: 'var(--tv-border)' }}>
+          <dt class="flex items-center justify-between gap-1 text-[11px]" style={{ color: 'var(--tv-text-muted)' }}>
+            <span>Volume</span>
+            <Droplets size={13} aria-hidden="true" />
+          </dt>
+          <dd class="text-xs font-semibold mt-0.5">
+            {isFloat ? 'N/A (Float)' : <MeasurementValue value={volL} unit=" L" decimals={0} />}
           </dd>
         </div>
-        <div class="rounded-lg border p-2.5" style={{ borderColor: 'var(--tv-border)' }}>
-          <dt style={{ color: 'var(--tv-text-muted)' }}>Remaining Capacity</dt>
-          <dd class="text-sm font-bold mt-0.5">
-            {isFloat ? 'Not measured (Float)' : <MeasurementValue value={remainingL} unit=" L" decimals={0} />}
+        <div class="rounded-lg border p-2" style={{ borderColor: 'var(--tv-border)' }}>
+          <dt class="flex items-center justify-between gap-1 text-[11px]" style={{ color: 'var(--tv-text-muted)' }}>
+            <span>Remaining</span>
+            <Gauge size={13} aria-hidden="true" />
+          </dt>
+          <dd class="text-xs font-semibold mt-0.5">
+            {isFloat ? 'N/A (Float)' : <MeasurementValue value={remainingL} unit=" L" decimals={0} />}
           </dd>
         </div>
-        <div class="rounded-lg border p-2.5" style={{ borderColor: 'var(--tv-border)' }}>
-          <dt style={{ color: 'var(--tv-text-muted)' }}>Tank Capacity</dt>
-          <dd class="text-sm font-bold mt-0.5">
+        <div class="rounded-lg border p-2" style={{ borderColor: 'var(--tv-border)' }}>
+          <dt class="flex items-center justify-between gap-1 text-[11px]" style={{ color: 'var(--tv-text-muted)' }}>
+            <span>Capacity</span>
+            <Database size={13} aria-hidden="true" />
+          </dt>
+          <dd class="text-xs font-semibold mt-0.5">
             <MeasurementValue value={capacityL} unit=" L" decimals={0} />
           </dd>
         </div>
-        <div class="rounded-lg border p-2.5" style={{ borderColor: 'var(--tv-border)' }}>
-          <dt style={{ color: 'var(--tv-text-muted)' }}>Water Depth</dt>
-          <dd class="text-sm font-bold mt-0.5">
+        <div class="rounded-lg border p-2" style={{ borderColor: 'var(--tv-border)' }}>
+          <dt class="flex items-center justify-between gap-1 text-[11px]" style={{ color: 'var(--tv-text-muted)' }}>
+            <span>Depth</span>
+            <Ruler size={13} aria-hidden="true" />
+          </dt>
+          <dd class="text-xs font-semibold mt-0.5">
             {isFloat ? (
-              'Not measured'
+              'N/A'
             ) : depthM !== null ? (
               <>
                 {formatNumber(depthM, 2)} m{' '}
@@ -266,29 +292,32 @@ export function WaterMetrics({
             )}
           </dd>
         </div>
-        <div class="rounded-lg border p-2.5" style={{ borderColor: 'var(--tv-border)' }}>
-          <dt style={{ color: 'var(--tv-text-muted)' }}>Est. Net Fill Rate</dt>
-          <dd class="text-sm font-bold mt-0.5">
-            <MeasurementValue value={prediction?.estimatedNetFillRateLpm} unit=" L/min" decimals={1} />
+        <div class="rounded-lg border p-2" style={{ borderColor: 'var(--tv-border)' }}>
+          <dt class="flex items-center justify-between gap-1 text-[11px]" style={{ color: 'var(--tv-text-muted)' }}>
+            <span>Fill Rate</span>
+            <ArrowUpRight size={13} aria-hidden="true" />
+          </dt>
+          <dd class="text-xs font-semibold mt-0.5">
+            <MeasurementValue value={prediction?.estimatedNetFillRateLpm} unit=" L/m" decimals={1} />
           </dd>
-          <span class="text-[10px]" style={{ color: 'var(--tv-text-muted)' }}>
-            Estimated net (not pump flow meter)
-          </span>
         </div>
-        <div class="rounded-lg border p-2.5" style={{ borderColor: 'var(--tv-border)' }}>
-          <dt style={{ color: 'var(--tv-text-muted)' }}>Est. Net Depletion</dt>
-          <dd class="text-sm font-bold mt-0.5">
+        <div class="rounded-lg border p-2" style={{ borderColor: 'var(--tv-border)' }}>
+          <dt class="flex items-center justify-between gap-1 text-[11px]" style={{ color: 'var(--tv-text-muted)' }}>
+            <span>Depletion</span>
+            <ArrowDownRight size={13} aria-hidden="true" />
+          </dt>
+          <dd class="text-xs font-semibold mt-0.5">
             <MeasurementValue value={prediction?.estimatedNetDepletionLph} unit=" L/h" decimals={1} />
           </dd>
-          <span class="text-[10px]" style={{ color: 'var(--tv-text-muted)' }}>
-            Tank drop (not metered tap flow)
-          </span>
         </div>
-        <div class="rounded-lg border p-2.5" style={{ borderColor: 'var(--tv-border)' }}>
-          <dt style={{ color: 'var(--tv-text-muted)' }}>Depth / Volume %</dt>
-          <dd class="text-sm font-bold mt-0.5">
+        <div class="rounded-lg border p-2" style={{ borderColor: 'var(--tv-border)' }}>
+          <dt class="flex items-center justify-between gap-1 text-[11px]" style={{ color: 'var(--tv-text-muted)' }}>
+            <span>Level</span>
+            <Percent size={13} aria-hidden="true" />
+          </dt>
+          <dd class="text-xs font-semibold mt-0.5">
             {isFloat ? (
-              'Discrete only'
+              'Discrete'
             ) : (
               <>
                 <MeasurementValue value={sensor?.waterDepthPct ?? sensor?.waterLevelPct} unit="%" />
@@ -298,16 +327,19 @@ export function WaterMetrics({
                 sensor?.waterDepthPct !== undefined &&
                 Math.abs(sensor.waterVolumePct - sensor.waterDepthPct) >= 0.5 ? (
                   <span class="block text-[10px] font-normal" style={{ color: 'var(--tv-text-muted)' }}>
-                    Volume: {formatNumber(sensor.waterVolumePct, 1)}%
+                    Vol: {formatNumber(sensor.waterVolumePct, 1)}%
                   </span>
                 ) : null}
               </>
             )}
           </dd>
         </div>
-        <div class="rounded-lg border p-2.5" style={{ borderColor: 'var(--tv-border)' }}>
-          <dt style={{ color: 'var(--tv-text-muted)' }}>Measurement Age</dt>
-          <dd class="text-sm font-bold mt-0.5">{formatAgeMs(sensor?.measurementAgeMs)}</dd>
+        <div class="rounded-lg border p-2" style={{ borderColor: 'var(--tv-border)' }}>
+          <dt class="flex items-center justify-between gap-1 text-[11px]" style={{ color: 'var(--tv-text-muted)' }}>
+            <span>Age</span>
+            <Clock size={13} aria-hidden="true" />
+          </dt>
+          <dd class="text-xs font-semibold mt-0.5">{formatAgeMs(sensor?.measurementAgeMs)}</dd>
         </div>
       </dl>
     </Card>
@@ -340,44 +372,53 @@ export function PumpRuntimeCard({
   }, [animationsEnabled, pump?.pumpState]);
 
   return (
-    <Card
-      title="Pump Runtime & Limits"
-      subtitle="Authoritative ESP32 runtime telemetry (browser timers are display-only)"
-    >
-      <dl class="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+    <Card title="Pump Runtime">
+      <dl class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
         <div>
-          <dt style={{ color: 'var(--tv-text-muted)' }}>Session Duration</dt>
-          <dd class="text-sm font-bold mt-0.5">
+          <dt class="inline-flex items-center gap-1 text-[11px]" style={{ color: 'var(--tv-text-muted)' }}>
+            <Timer size={12} aria-hidden="true" /> Session
+          </dt>
+          <dd class="text-xs font-semibold mt-0.5">
             {pump ? formatDurationSec(displaySec) : 'Unavailable'}
           </dd>
         </div>
         <div>
-          <dt style={{ color: 'var(--tv-text-muted)' }}>Remaining Permitted</dt>
-          <dd class="text-sm font-bold mt-0.5">
+          <dt class="inline-flex items-center gap-1 text-[11px]" style={{ color: 'var(--tv-text-muted)' }}>
+            <Hourglass size={12} aria-hidden="true" /> Remaining
+          </dt>
+          <dd class="text-xs font-semibold mt-0.5">
             {pump ? formatDurationSec(pump.remainingPermittedRuntimeSec) : 'Unavailable'}
           </dd>
         </div>
         <div>
-          <dt style={{ color: 'var(--tv-text-muted)' }}>Max Runtime Cap</dt>
-          <dd class="text-sm font-bold mt-0.5">
+          <dt class="inline-flex items-center gap-1 text-[11px]" style={{ color: 'var(--tv-text-muted)' }}>
+            <Shield size={12} aria-hidden="true" /> Max Cap
+          </dt>
+          <dd class="text-xs font-semibold mt-0.5">
             {safety ? formatDurationSec(safety.maxPermittedRuntimeSec) : 'Unavailable'}
           </dd>
         </div>
         <div>
-          <dt style={{ color: 'var(--tv-text-muted)' }}>Cooldown Remaining</dt>
-          <dd class="text-sm font-bold mt-0.5">
+          <dt class="inline-flex items-center gap-1 text-[11px]" style={{ color: 'var(--tv-text-muted)' }}>
+            <Clock size={12} aria-hidden="true" /> Cooldown
+          </dt>
+          <dd class="text-xs font-semibold mt-0.5">
             {pump ? formatDurationSec(pump.cooldownRemainingSec) : 'Unavailable'}
           </dd>
         </div>
         <div>
-          <dt style={{ color: 'var(--tv-text-muted)' }}>Start Authorization</dt>
-          <dd class="font-semibold mt-0.5">
-            {pump ? (pump.startAuthorized ? 'Authorized' : 'Restricted') : 'Unavailable'}
+          <dt class="inline-flex items-center gap-1 text-[11px]" style={{ color: 'var(--tv-text-muted)' }}>
+            <CheckCircle2 size={12} aria-hidden="true" /> Auth
+          </dt>
+          <dd class="text-xs font-semibold mt-0.5">
+            {pump ? (pump.startAuthorized ? 'OK' : 'Restricted') : 'Unavailable'}
           </dd>
         </div>
         <div>
-          <dt style={{ color: 'var(--tv-text-muted)' }}>Last Stop / Rejection</dt>
-          <dd class="font-semibold mt-0.5 truncate" title={pump?.lastSafetyRejection || pump?.lastStopReason || 'None'}>
+          <dt class="inline-flex items-center gap-1 text-[11px]" style={{ color: 'var(--tv-text-muted)' }}>
+            <AlertCircle size={12} aria-hidden="true" /> Last Stop
+          </dt>
+          <dd class="text-xs font-semibold mt-0.5 truncate" title={pump?.lastSafetyRejection || pump?.lastStopReason || 'None'}>
             {pump?.lastSafetyRejection && pump.lastSafetyRejection !== 'NONE'
               ? pump.lastSafetyRejection
               : pump?.lastStopReason ?? 'None'}
@@ -424,14 +465,9 @@ export function FillingProgress({
   return (
     <Card
       title="Filling Progress"
-      subtitle={
-        isFloat
-          ? 'Duration-based progress only (not a measured water-level percentage)'
-          : `Measured progress toward ${targetPct}% target stop threshold`
-      }
       headerRight={
         <StatusIndicator
-          label={isFloat ? 'Estimated Duration' : currentPct !== null ? 'Measured Progress' : 'Unavailable'}
+          label={isFloat ? 'Est. Duration' : currentPct !== null ? 'Measured' : 'Unavailable'}
           tone={isFloat ? 'estimated' : currentPct !== null ? 'success' : 'neutral'}
         />
       }
@@ -441,7 +477,7 @@ export function FillingProgress({
           <div class="space-y-1.5">
             <div class="flex items-center justify-between font-medium">
               <label for="tv-fill-progress">
-                {isFloat ? 'Elapsed / Expected Fill Time' : 'Current vs Target Level'}
+                {isFloat ? 'Elapsed / Expected' : 'Level / Target'}
               </label>
               <span>{progressVal}%</span>
             </div>
@@ -457,15 +493,13 @@ export function FillingProgress({
           </div>
         ) : (
           <p style={{ color: 'var(--tv-text-muted)' }}>
-            {isFloat
-              ? 'Pump is idle or expected fill duration is not yet established.'
-              : 'Measured water level is unavailable for filling progress.'}
+            {isFloat ? 'Idle or learning fill time.' : 'Level unavailable.'}
           </p>
         )}
 
         <dl class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t" style={{ borderColor: 'var(--tv-border)' }}>
           <div>
-            <dt style={{ color: 'var(--tv-text-muted)' }}>{isFloat ? 'Elapsed Runtime' : 'Start -> Current'}</dt>
+            <dt style={{ color: 'var(--tv-text-muted)' }}>{isFloat ? 'Elapsed' : 'Level'}</dt>
             <dd class="font-semibold mt-0.5">
               {isFloat
                 ? formatDurationSec(pump?.currentSessionDurationSec)
@@ -473,13 +507,13 @@ export function FillingProgress({
             </dd>
           </div>
           <div>
-            <dt style={{ color: 'var(--tv-text-muted)' }}>{isFloat ? 'Expected Duration' : 'Target Level'}</dt>
+            <dt style={{ color: 'var(--tv-text-muted)' }}>{isFloat ? 'Expected' : 'Target'}</dt>
             <dd class="font-semibold mt-0.5">
               {isFloat ? formatDurationSec(expectedFillSec) : `${formatNumber(targetPct, 0)}%`}
             </dd>
           </div>
           <div>
-            <dt style={{ color: 'var(--tv-text-muted)' }}>Est. Remaining</dt>
+            <dt style={{ color: 'var(--tv-text-muted)' }}>Remaining</dt>
             <dd class="font-semibold mt-0.5">
               {pump?.estimatedRemainingFillSec !== null && pump?.estimatedRemainingFillSec !== undefined
                 ? formatDurationSec(pump.estimatedRemainingFillSec)
@@ -489,7 +523,7 @@ export function FillingProgress({
             </dd>
           </div>
           <div>
-            <dt style={{ color: 'var(--tv-text-muted)' }}>Completion Band</dt>
+            <dt style={{ color: 'var(--tv-text-muted)' }}>Est. Range</dt>
             <dd class="font-semibold mt-0.5">
               {prediction?.estimatedTimeToFullLowerSec && prediction?.estimatedTimeToFullUpperSec
                 ? `${formatDurationSec(prediction.estimatedTimeToFullLowerSec)} – ${formatDurationSec(prediction.estimatedTimeToFullUpperSec)}`

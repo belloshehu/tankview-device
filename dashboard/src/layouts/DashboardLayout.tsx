@@ -6,6 +6,7 @@ import {
   Cpu,
   Droplets,
   LayoutDashboard,
+  LogIn,
   LogOut,
   Menu,
   Moon,
@@ -21,7 +22,8 @@ import {
   X,
 } from 'lucide-preact';
 import type { Permission } from '../types/auth';
-import { currentUser, hasAnyPermission } from '../stores/authStore';
+import { canViewAnyPermission, currentUser } from '../stores/authStore';
+import { navigate } from '../app/router';
 import { connectionStatus, dataAgeMs, nextRetrySec } from '../stores/connectionStore';
 import { deviceInfo } from '../stores/deviceStore';
 import {
@@ -47,12 +49,12 @@ interface NavEntry {
 
 const NAV_ENTRIES: readonly NavEntry[] = [
   { path: '/overview', label: 'Overview', icon: LayoutDashboard, permissions: ['DEVICE_READ'] },
-  { path: '/monitoring', label: 'Live Monitoring', icon: Droplets, permissions: ['SENSOR_READ'] },
-  { path: '/pump', label: 'Pump Control', icon: Power, permissions: ['PUMP_READ'] },
+  { path: '/monitoring', label: 'Monitoring', icon: Droplets, permissions: ['SENSOR_READ'] },
+  { path: '/pump', label: 'Pump', icon: Power, permissions: ['PUMP_READ'] },
   { path: '/analytics', label: 'Analytics', icon: BarChart3, permissions: ['HISTORY_READ', 'STATISTICS_READ'] },
   { path: '/predictions', label: 'Predictions', icon: Sparkles, permissions: ['PREDICTION_READ'] },
   { path: '/maintenance', label: 'Maintenance', icon: Wrench, permissions: ['PREDICTION_READ'] },
-  { path: '/safety', label: 'Safety & Faults', icon: ShieldAlert, permissions: ['SAFETY_READ'] },
+  { path: '/safety', label: 'Safety', icon: ShieldAlert, permissions: ['SAFETY_READ'] },
   {
     path: '/settings',
     label: 'Settings',
@@ -79,7 +81,7 @@ export function DashboardLayout({ currentPath, children }: DashboardLayoutProps)
   const conn = connectionStatus.value;
 
   const visibleNav = NAV_ENTRIES.filter(
-    (entry) => !entry.permissions || hasAnyPermission(entry.permissions),
+    (entry) => !entry.permissions || canViewAnyPermission(entry.permissions),
   );
 
   // Sync native <dialog> mobile drawer state via showModal()
@@ -135,10 +137,10 @@ export function DashboardLayout({ currentPath, children }: DashboardLayoutProps)
         Skip to main content
       </a>
 
-      {/* Desktop Sidebar */}
+      {/* Desktop Fixed Sidebar */}
       <aside
         aria-label="Dashboard sidebar"
-        class={`hidden lg:flex flex-col border-r shrink-0 transition-all ${collapsed ? 'w-[72px]' : 'w-64'}`}
+        class={`hidden lg:flex flex-col border-r shrink-0 sticky top-0 h-screen overflow-hidden transition-all ${collapsed ? 'w-[72px]' : 'w-60'}`}
         style={{
           backgroundColor: 'var(--tv-surface)',
           borderColor: 'var(--tv-border)',
@@ -219,23 +221,47 @@ export function DashboardLayout({ currentPath, children }: DashboardLayoutProps)
             class="p-3.5 border-t flex items-center justify-between gap-2 shrink-0"
             style={{ borderColor: 'var(--tv-border)' }}
           >
-            <div class="min-w-0">
-              <div class="text-sm font-semibold truncate">{user?.username}</div>
-              <div class="text-xs truncate" style={{ color: 'var(--tv-text-muted)' }}>
-                {user ? formatRole(user.role) : ''}
-              </div>
-            </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                setDrawerOpen(false);
-                void logoutSession();
-              }}
-            >
-              <LogOut size={14} aria-hidden="true" />
-              Sign out
-            </Button>
+            {user ? (
+              <>
+                <div class="min-w-0">
+                  <div class="text-sm font-semibold truncate">{user.username}</div>
+                  <div class="text-xs truncate" style={{ color: 'var(--tv-text-muted)' }}>
+                    {formatRole(user.role)}
+                  </div>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    void logoutSession();
+                  }}
+                >
+                  <LogOut size={14} aria-hidden="true" />
+                  Sign out
+                </Button>
+              </>
+            ) : (
+              <>
+                <div class="min-w-0">
+                  <div class="text-sm font-semibold truncate">Guest</div>
+                  <div class="text-xs truncate" style={{ color: 'var(--tv-text-muted)' }}>
+                    Read-only
+                  </div>
+                </div>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    navigate('/login');
+                  }}
+                >
+                  <LogIn size={14} aria-hidden="true" />
+                  Sign in
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </dialog>
@@ -250,7 +276,7 @@ export function DashboardLayout({ currentPath, children }: DashboardLayoutProps)
           }}
         >
           <div class="flex items-center gap-2.5 min-w-0">
-            <div class="lg:hidden">
+            <div class="lg:hidden flex items-center gap-2">
               <IconButton
                 label="Open navigation menu"
                 aria-expanded={drawerOpen}
@@ -258,13 +284,11 @@ export function DashboardLayout({ currentPath, children }: DashboardLayoutProps)
                 icon={<Menu size={20} aria-hidden="true" />}
                 onClick={() => setDrawerOpen(true)}
               />
+              <TankViewLogo size={26} showWordmark={false} />
             </div>
             <div class="min-w-0">
               <div class="text-sm font-semibold truncate" style={{ color: 'var(--tv-text)' }}>
                 {info?.deviceName ?? 'TankView 2.0'}
-              </div>
-              <div class="text-xs truncate hidden sm:block" style={{ color: 'var(--tv-text-muted)' }}>
-                Local Controller · Offline Autonomous
               </div>
             </div>
           </div>
@@ -283,7 +307,7 @@ export function DashboardLayout({ currentPath, children }: DashboardLayoutProps)
               onClick={toggleThemeComfort}
             />
 
-            {user && (
+            {user ? (
               <div class="hidden sm:flex items-center gap-2 pl-2 border-l" style={{ borderColor: 'var(--tv-border)' }}>
                 <div class="text-right leading-tight">
                   <div class="text-xs font-semibold">{user.username}</div>
@@ -296,6 +320,22 @@ export function DashboardLayout({ currentPath, children }: DashboardLayoutProps)
                   icon={<LogOut size={17} aria-hidden="true" />}
                   onClick={() => void logoutSession()}
                 />
+              </div>
+            ) : (
+              <div class="flex items-center gap-2 pl-2 border-l" style={{ borderColor: 'var(--tv-border)' }}>
+                <span
+                  class="hidden md:inline text-[11px] font-medium px-2 py-0.5 rounded-full"
+                  style={{
+                    backgroundColor: 'var(--tv-surface-subtle)',
+                    color: 'var(--tv-text-muted)',
+                  }}
+                >
+                  Read-Only
+                </span>
+                <Button variant="primary" size="sm" onClick={() => navigate('/login')}>
+                  <LogIn size={14} aria-hidden="true" />
+                  Sign In
+                </Button>
               </div>
             )}
           </div>
