@@ -34,7 +34,11 @@ public:
           scanCount_(0U),
           nextOutcome_(MockConnectOutcome::SUCCEED),
           evtHead_(0U),
-          evtCount_(0U) {
+          evtCount_(0U),
+          dropStaOnApStop_(false),
+          stopApPreserveCalls_(0UL),
+          abortScanCalls_(0UL),
+          startStaCalls_(0UL) {
         memset(hostname_, 0, sizeof(hostname_));
         memset(staSsid_, 0, sizeof(staSsid_));
         memset(apSsid_, 0, sizeof(apSsid_));
@@ -76,6 +80,7 @@ public:
         if (!initialized_ || ssid == nullptr || password == nullptr) {
             return false;
         }
+        ++startStaCalls_;
         strncpy(staSsid_, ssid, sizeof(staSsid_) - 1U);
         staSsid_[sizeof(staSsid_) - 1U] = '\0';
         associated_                     = false;
@@ -86,18 +91,21 @@ public:
             hasIp_      = true;
             strncpy(localIp_, "192.168.1.42", sizeof(localIp_) - 1U);
             strncpy(gatewayIp_, "192.168.1.1", sizeof(gatewayIp_) - 1U);
-            pushEvent({NetworkEventType::EVT_STA_CONNECTED, WiFiDisconnectReason::REASON_NONE});
-            pushEvent({NetworkEventType::EVT_STA_GOT_IP, WiFiDisconnectReason::REASON_NONE});
+            pushEvent({NetworkEventType::EVT_STA_CONNECTED, WiFiDisconnectReason::REASON_NONE, 0U,
+                       false});
+            pushEvent({NetworkEventType::EVT_STA_GOT_IP, WiFiDisconnectReason::REASON_NONE, 0U,
+                       false});
         } else if (nextOutcome_ == MockConnectOutcome::AUTH_FAIL) {
             pushEvent({NetworkEventType::EVT_STA_AUTH_FAILED,
-                       WiFiDisconnectReason::REASON_AUTH_FAILED});
+                       WiFiDisconnectReason::REASON_AUTH_FAILED, 202U, false});
         } else if (nextOutcome_ == MockConnectOutcome::AP_NOT_FOUND) {
             pushEvent({NetworkEventType::EVT_STA_DISCONNECTED,
-                       WiFiDisconnectReason::REASON_AP_NOT_FOUND});
+                       WiFiDisconnectReason::REASON_AP_NOT_FOUND, 201U, false});
         } else if (nextOutcome_ == MockConnectOutcome::DHCP_FAIL) {
             associated_ = true;
             hasIp_      = false;
-            pushEvent({NetworkEventType::EVT_STA_CONNECTED, WiFiDisconnectReason::REASON_NONE});
+            pushEvent({NetworkEventType::EVT_STA_CONNECTED, WiFiDisconnectReason::REASON_NONE, 0U,
+                       false});
         }
         // TIMEOUT leaves associated_=false, hasIp_=false so WiFiManager timeout fires
         return true;
@@ -119,21 +127,51 @@ public:
         strncpy(apPass_, wpa2Password, sizeof(apPass_) - 1U);
         channel_  = channel;
         apActive_ = true;
-        pushEvent({NetworkEventType::EVT_AP_STARTED, WiFiDisconnectReason::REASON_NONE});
+        pushEvent({NetworkEventType::EVT_AP_STARTED, WiFiDisconnectReason::REASON_NONE, 0U, false});
         return true;
     }
 
     bool stopSoftAp() override {
         apActive_  = false;
         apClients_ = 0U;
-        pushEvent({NetworkEventType::EVT_AP_STOPPED, WiFiDisconnectReason::REASON_NONE});
+        if (mode_ == WiFiOperatingMode::AP_STATION) {
+            mode_ = WiFiOperatingMode::STATION;
+        } else if (mode_ == WiFiOperatingMode::ACCESS_POINT) {
+            mode_ = WiFiOperatingMode::WIFI_DISABLED;
+        }
+        if (dropStaOnApStop_ && associated_) {
+            associated_ = false;
+            hasIp_      = false;
+            strncpy(localIp_, "0.0.0.0", sizeof(localIp_) - 1U);
+            pushEvent({NetworkEventType::EVT_STA_DISCONNECTED,
+                       WiFiDisconnectReason::REASON_ASSOC_LOST, 8U, false});
+        }
+        pushEvent({NetworkEventType::EVT_AP_STOPPED, WiFiDisconnectReason::REASON_NONE, 0U, false});
         return true;
+    }
+
+    bool stopSoftApPreservingSta() override {
+        ++stopApPreserveCalls_;
+        return stopSoftAp();
+    }
+
+    void abortActiveScan() override {
+        if (scanRunning_) {
+            scanRunning_ = false;
+            scanDone_    = false;
+            ++abortScanCalls_;
+        }
+    }
+
+    bool isAlreadyConnectedTo(const char* ssid) const override {
+        return hasIp_ && ssid != nullptr && strcmp(staSsid_, ssid) == 0;
     }
 
     bool startAsyncScan() override {
         scanRunning_ = true;
         scanDone_    = true;
-        pushEvent({NetworkEventType::EVT_SCAN_COMPLETE, WiFiDisconnectReason::REASON_NONE});
+        pushEvent(
+            {NetworkEventType::EVT_SCAN_COMPLETE, WiFiDisconnectReason::REASON_NONE, 0U, false});
         return true;
     }
 
@@ -176,12 +214,36 @@ public:
 
     // Test simulation controls
     void setNextConnectOutcome(MockConnectOutcome o) { nextOutcome_ = o; }
-    void simulateLinkDrop(WiFiDisconnectReason reason = WiFiDisconnectReason::REASON_BEACON_LOST) {
+    void setDropStaOnApStop(bool drop) { dropStaOnApStop_ = drop; }
+    void simulateLinkDrop(WiFiDisconnectReason reason = WiFiDisconnectReason::REASON_BEACON_LOST,
+                          uint8_t rawReasonCode = 200U, bool intentional = false) {
         associated_ = false;
         hasIp_      = false;
         strncpy(localIp_, "0.0.0.0", sizeof(localIp_) - 1U);
-        pushEvent({NetworkEventType::EVT_STA_DISCONNECTED, reason});
+        pushEvent({NetworkEventType::EVT_STA_DISCONNECTED, reason, rawReasonCode, intentional});
     }
+    void simulateAuthFailureEvent(uint8_t rawReasonCode = 202U) {
+        associated_ = false;
+        hasIp_      = false;
+        strncpy(localIp_, "0.0.0.0", sizeof(localIp_) - 1U);
+        pushEvent({NetworkEventType::EVT_STA_AUTH_FAILED, WiFiDisconnectReason::REASON_AUTH_FAILED,
+                   rawReasonCode, false});
+    }
+    void simulateLostIp() {
+        hasIp_ = false;
+        strncpy(localIp_, "0.0.0.0", sizeof(localIp_) - 1U);
+        pushEvent({NetworkEventType::EVT_STA_LOST_IP, WiFiDisconnectReason::REASON_DHCP_FAILED, 0U,
+                   false});
+    }
+    void simulateSilentLinkLoss() {
+        associated_ = false;
+        hasIp_      = false;
+        strncpy(localIp_, "0.0.0.0", sizeof(localIp_) - 1U);
+    }
+    void pushRawDriverEvent(const WiFiDriverEvent& e) { pushEvent(e); }
+    uint32_t getStopApPreserveCalls() const { return stopApPreserveCalls_; }
+    uint32_t getAbortScanCalls() const { return abortScanCalls_; }
+    uint32_t getStartStaCalls() const { return startStaCalls_; }
     void setScannedNetworks(const ScannedNetworkInfo* list, size_t count) {
         scanCount_ = (count > app_config::WIFI_MAX_SCAN_RESULTS)
                          ? app_config::WIFI_MAX_SCAN_RESULTS
@@ -230,6 +292,10 @@ private:
     WiFiDriverEvent    evtQueue_[kEventQueueCap];
     size_t             evtHead_;
     size_t             evtCount_;
+    bool               dropStaOnApStop_;
+    uint32_t           stopApPreserveCalls_;
+    uint32_t           abortScanCalls_;
+    uint32_t           startStaCalls_;
 };
 
 }  // namespace network

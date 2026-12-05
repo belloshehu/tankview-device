@@ -28,6 +28,10 @@ public:
     StorageResult writeFile(const char* path, const uint8_t* data, size_t len) override;
     StorageResult readSlice(const char* path, size_t offset, uint8_t* outBuf, size_t maxLen,
                             size_t& outRead) const override;
+    StorageResult streamFile(
+        const char* path, uint8_t* chunkBuf, size_t chunkCap,
+        bool (*onChunk)(const uint8_t* data, size_t len, void* ctx),
+        void* ctx) const override;
     StorageResult truncateFile(const char* path, size_t newSize) override;
     StorageResult removeFile(const char* path) override;
     StorageResult renameFile(const char* fromPath, const char* toPath) override;

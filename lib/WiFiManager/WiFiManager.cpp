@@ -3,8 +3,43 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "feature_config.h"
+
 namespace tankview {
 namespace network {
+
+namespace {
+
+class ScopedWiFiLock {
+public:
+#ifdef ARDUINO
+    explicit ScopedWiFiLock(SemaphoreHandle_t mtx) : mtx_(mtx), held_(false) {
+        if (mtx_ != nullptr) {
+            held_ = (xSemaphoreTakeRecursive(mtx_, pdMS_TO_TICKS(50)) == pdTRUE);
+        }
+    }
+    ~ScopedWiFiLock() {
+        if (held_ && mtx_ != nullptr) {
+            xSemaphoreGiveRecursive(mtx_);
+        }
+    }
+#else
+    explicit ScopedWiFiLock(void*) {}
+#endif
+private:
+#ifdef ARDUINO
+    SemaphoreHandle_t mtx_;
+    bool              held_;
+#endif
+};
+
+}  // namespace
+
+#ifdef ARDUINO
+#define TV_WIFI_LOCK() ScopedWiFiLock _wifiLockGuard(lock_)
+#else
+#define TV_WIFI_LOCK() ScopedWiFiLock _wifiLockGuard(nullptr)
+#endif
 
 WiFiManager::WiFiManager(IWiFiDriver& driver, const hal::IClock& clock,
                          identity::DeviceIdentityService& identity,
@@ -29,7 +64,14 @@ WiFiManager::WiFiManager(IWiFiDriver& driver, const hal::IClock& clock,
       reconnectCount_(0UL),
       consecutiveFailures_(0U),
       authFailureHalted_(false),
+      everConnectedWithCurrentCreds_(false),
       lastDisconnectReason_(WiFiDisconnectReason::REASON_NONE),
+      lastRawDisconnectCode_(0U),
+      lastDisconnectIntentional_(false),
+      lastConnectionDurationSec_(0UL),
+      unexpectedDisconnectCount_(0UL),
+      intentionalDisconnectCount_(0UL),
+      linkMismatchStartMs_(0UL),
       candidateTestActive_(false),
       candidateTestSucceeded_(false),
       candidateTestFailed_(false),
@@ -41,13 +83,28 @@ WiFiManager::WiFiManager(IWiFiDriver& driver, const hal::IClock& clock,
       timeSyncAgeSec_(0UL),
       evtHead_(0U),
       evtCount_(0U),
-      snapSeq_(0UL) {
+      snapSeq_(0UL)
+#ifdef ARDUINO
+      ,
+      lock_(xSemaphoreCreateRecursiveMutex())
+#endif
+{
     memset(candidateSsid_, 0, sizeof(candidateSsid_));
     memset(cachedScans_, 0, sizeof(cachedScans_));
     memset(events_, 0, sizeof(events_));
 }
 
+WiFiManager::~WiFiManager() {
+#ifdef ARDUINO
+    if (lock_ != nullptr) {
+        vSemaphoreDelete(lock_);
+        lock_ = nullptr;
+    }
+#endif
+}
+
 NetworkConfigLoadReport WiFiManager::init() {
+    TV_WIFI_LOCK();
     state_ = NetworkState::NET_INITIALIZING;
     driver_.init();
 
@@ -59,7 +116,11 @@ NetworkConfigLoadReport WiFiManager::init() {
         identity_.setDeviceName(cfg_.deviceName);
     }
     driver_.setHostname(identity_.getHostname());
-    initialized_ = true;
+    initialized_                  = true;
+    everConnectedWithCurrentCreds_ =
+        (cfg_.hasStaCredentials && cfg_.lastConnectedSsid[0] != '\0' &&
+         strcmp(cfg_.lastConnectedSsid, cfg_.staSsid) == 0);
+    linkMismatchStartMs_          = 0UL;
 
     const hal::TimeMs nowMs = clock_.millis();
     if (cfg_.operatingMode == WiFiOperatingMode::WIFI_DISABLED) {
@@ -131,6 +192,7 @@ void WiFiManager::pushEvent(NetworkEventType type, hal::TimeMs nowMs,
 }
 
 bool WiFiManager::popEvent(NetworkEvent& outEvt) {
+    TV_WIFI_LOCK();
     if (evtCount_ == 0U) {
         return false;
     }
@@ -155,21 +217,28 @@ void WiFiManager::scheduleReconnect(hal::TimeMs nowMs, WiFiDisconnectReason reas
         return;
     }
 
-    // Section 14: Avoid continuously retrying confirmed invalid credentials!
+    // Section 14: Avoid hammering router with confirmed invalid credentials,
+    // while still permitting bounded slow recovery if credentials previously connected.
     if (reason == WiFiDisconnectReason::REASON_AUTH_FAILED) {
         authFailureHalted_ = true;
         state_             = NetworkState::NET_CONNECTION_FAILED;
         staState_          = StaLinkState::STA_FAILED;
+        nextReconnectMs_   = (everConnectedWithCurrentCreds_ && cfg_.autoReconnectEnabled &&
+                              cfg_.hasStaCredentials)
+                                 ? (nowMs + (app_config::WIFI_RECONNECT_MAX_SEC * 1000UL))
+                                 : 0UL;
         return;
     }
 
-    if (!cfg_.autoReconnectEnabled || !cfg_.hasStaCredentials ||
-        consecutiveFailures_ > app_config::WIFI_MAX_CONSECUTIVE_FAILURES) {
-        state_    = NetworkState::NET_CONNECTION_FAILED;
-        staState_ = StaLinkState::STA_FAILED;
+    if (!cfg_.autoReconnectEnabled || !cfg_.hasStaCredentials) {
+        state_           = NetworkState::NET_CONNECTION_FAILED;
+        staState_        = StaLinkState::STA_FAILED;
+        nextReconnectMs_ = 0UL;
         return;
     }
 
+    // Bounded exponential backoff (5 s .. 300 s cap): never permanently abandons reconnection
+    // during extended router restarts or signal outages (no ESP32 reboot required).
     const uint32_t backoffSec = computeBackoffSec(consecutiveFailures_ - 1U);
     nextReconnectMs_          = nowMs + (backoffSec * 1000UL);
     state_                    = NetworkState::NET_RECONNECT_WAIT;
@@ -181,44 +250,107 @@ void WiFiManager::processDriverEvents(hal::TimeMs nowMs) {
     while (driver_.popDriverEvent(de)) {
         switch (de.type) {
             case NetworkEventType::EVT_STA_CONNECTED:
-                staState_ = StaLinkState::STA_ASSOCIATED_NO_IP;
+                staState_            = StaLinkState::STA_ASSOCIATED_NO_IP;
+                linkMismatchStartMs_ = 0UL;
+                if (state_ == NetworkState::NET_RECONNECT_WAIT) {
+                    // Guard against reconnect timer stomping an active association
+                    state_          = NetworkState::NET_CONNECTING;
+                    connectStartMs_ = nowMs;
+                }
                 pushEvent(de.type, nowMs);
                 break;
 
             case NetworkEventType::EVT_STA_GOT_IP:
-                staState_            = StaLinkState::STA_CONNECTED;
-                connectedSinceMs_    = nowMs;
-                consecutiveFailures_ = 0U;
-                authFailureHalted_   = false;
-                lastDisconnectReason_ = WiFiDisconnectReason::REASON_NONE;
+                staState_                  = StaLinkState::STA_CONNECTED;
+                connectedSinceMs_          = nowMs;
+                linkMismatchStartMs_       = 0UL;
+                consecutiveFailures_       = 0U;
+                authFailureHalted_         = false;
+                nextReconnectMs_           = 0UL;
+                lastDisconnectReason_      = WiFiDisconnectReason::REASON_NONE;
+                lastRawDisconnectCode_     = 0U;
+                lastDisconnectIntentional_ = false;
                 if (candidateTestActive_) {
                     candidateTestActive_    = false;
                     candidateTestSucceeded_ = true;
                     candidateTestFailed_    = false;
                 } else {
-                    state_ = NetworkState::NET_CONNECTED;
+                    state_                         = NetworkState::NET_CONNECTED;
+                    everConnectedWithCurrentCreds_ = true;
                 }
                 pushEvent(de.type, nowMs);
                 break;
 
-            case NetworkEventType::EVT_STA_AUTH_FAILED:
-                internetKnown_    = false;
-                internetVerified_ = false;
-                pushEvent(de.type, nowMs, WiFiDisconnectReason::REASON_AUTH_FAILED);
-                scheduleReconnect(nowMs, WiFiDisconnectReason::REASON_AUTH_FAILED);
-                break;
-
-            case NetworkEventType::EVT_STA_DISCONNECTED:
-                internetKnown_    = false;
-                internetVerified_ = false;
-                pushEvent(de.type, nowMs, de.reason);
+            case NetworkEventType::EVT_STA_LOST_IP: {
+                const bool wasConnected = (staState_ == StaLinkState::STA_CONNECTED);
+                internetKnown_          = false;
+                internetVerified_       = false;
+                linkMismatchStartMs_    = 0UL;
+                if (wasConnected) {
+                    lastConnectionDurationSec_ = (nowMs - connectedSinceMs_) / 1000UL;
+                }
+                lastRawDisconnectCode_     = de.rawReasonCode;
+                lastDisconnectIntentional_ = false;
+                ++unexpectedDisconnectCount_;
+                pushEvent(de.type, nowMs, WiFiDisconnectReason::REASON_DHCP_FAILED);
                 if (state_ != NetworkState::NET_DISABLED &&
-                    de.reason != WiFiDisconnectReason::REASON_USER_REQUESTED) {
-                    scheduleReconnect(nowMs, de.reason);
-                } else {
-                    staState_ = StaLinkState::STA_DISCONNECTED;
+                    state_ != NetworkState::NET_RECONNECT_WAIT) {
+                    scheduleReconnect(nowMs, WiFiDisconnectReason::REASON_DHCP_FAILED);
                 }
                 break;
+            }
+
+            case NetworkEventType::EVT_STA_AUTH_FAILED: {
+                const bool wasConnected = (staState_ == StaLinkState::STA_CONNECTED);
+                internetKnown_          = false;
+                internetVerified_       = false;
+                linkMismatchStartMs_    = 0UL;
+                if (wasConnected) {
+                    lastConnectionDurationSec_ = (nowMs - connectedSinceMs_) / 1000UL;
+                }
+                lastRawDisconnectCode_     = de.rawReasonCode;
+                lastDisconnectIntentional_ = false;
+                ++unexpectedDisconnectCount_;
+                pushEvent(de.type, nowMs, WiFiDisconnectReason::REASON_AUTH_FAILED);
+                if (wasConnected && !candidateTestActive_) {
+                    // Already-connected session deauthed by router (e.g., reboot/rekey): recover
+                    scheduleReconnect(nowMs, WiFiDisconnectReason::REASON_ASSOC_LOST);
+                } else {
+                    scheduleReconnect(nowMs, WiFiDisconnectReason::REASON_AUTH_FAILED);
+                }
+                break;
+            }
+
+            case NetworkEventType::EVT_STA_DISCONNECTED: {
+                const bool wasConnected = (staState_ == StaLinkState::STA_CONNECTED);
+                internetKnown_          = false;
+                internetVerified_       = false;
+                linkMismatchStartMs_    = 0UL;
+                if (wasConnected) {
+                    lastConnectionDurationSec_ = (nowMs - connectedSinceMs_) / 1000UL;
+                }
+                const bool isIntentional =
+                    de.intentional || (de.reason == WiFiDisconnectReason::REASON_USER_REQUESTED) ||
+                    (state_ == NetworkState::NET_DISABLED);
+                lastRawDisconnectCode_     = de.rawReasonCode;
+                lastDisconnectIntentional_ = isIntentional;
+                pushEvent(de.type, nowMs,
+                          isIntentional ? WiFiDisconnectReason::REASON_USER_REQUESTED : de.reason);
+                if (isIntentional) {
+                    ++intentionalDisconnectCount_;
+                    lastDisconnectReason_ = WiFiDisconnectReason::REASON_USER_REQUESTED;
+                    if (!candidateTestActive_ && state_ != NetworkState::NET_DISABLED &&
+                        state_ != NetworkState::NET_CONNECTING) {
+                        staState_ = StaLinkState::STA_DISCONNECTED;
+                    }
+                } else {
+                    ++unexpectedDisconnectCount_;
+                    if (state_ != NetworkState::NET_RECONNECT_WAIT) {
+                        scheduleReconnect(nowMs, de.reason);
+                    }
+                }
+                break;
+            }
 
             case NetworkEventType::EVT_SCAN_COMPLETE:
                 cachedScanCount_ =
@@ -248,6 +380,7 @@ void WiFiManager::processDriverEvents(hal::TimeMs nowMs) {
 }
 
 void WiFiManager::tick() {
+    TV_WIFI_LOCK();
     if (!initialized_) {
         return;
     }
@@ -262,7 +395,9 @@ void WiFiManager::tick() {
         if (state_ == NetworkState::NET_SCANNING) {
             state_ = (apState_ == ApLinkState::AP_PROVISIONING_ACTIVE)
                          ? NetworkState::NET_PROVISIONING
-                         : NetworkState::NET_UNPROVISIONED;
+                         : (staState_ == StaLinkState::STA_CONNECTED
+                                ? NetworkState::NET_CONNECTED
+                                : NetworkState::NET_UNPROVISIONED);
         }
     }
 
@@ -275,8 +410,35 @@ void WiFiManager::tick() {
             (staState_ == StaLinkState::STA_ASSOCIATED_NO_IP)
                 ? WiFiDisconnectReason::REASON_DHCP_FAILED
                 : WiFiDisconnectReason::REASON_CONNECT_TIMEOUT;
+        lastRawDisconnectCode_     = 0U;
+        lastDisconnectIntentional_ = false;
+        ++unexpectedDisconnectCount_;
         driver_.disconnectSta();
         scheduleReconnect(nowMs, reason);
+    }
+
+    // Debounced link-integrity reconciliation: if driver silently lost association/IP without
+    // emitting an event (e.g., queue overflow or mode transition), self-heal after 3 s.
+    if (state_ == NetworkState::NET_CONNECTED && staState_ == StaLinkState::STA_CONNECTED &&
+        !candidateTestActive_) {
+        if (!driver_.isStaAssociated() || !driver_.hasStaIp()) {
+            if (linkMismatchStartMs_ == 0UL) {
+                linkMismatchStartMs_ = nowMs;
+            } else if ((nowMs - linkMismatchStartMs_) >= 3000UL) {
+                linkMismatchStartMs_       = 0UL;
+                internetKnown_             = false;
+                internetVerified_          = false;
+                lastConnectionDurationSec_ = (nowMs - connectedSinceMs_) / 1000UL;
+                lastRawDisconnectCode_     = 0U;
+                lastDisconnectIntentional_ = false;
+                ++unexpectedDisconnectCount_;
+                scheduleReconnect(nowMs, WiFiDisconnectReason::REASON_ASSOC_LOST);
+            }
+        } else {
+            linkMismatchStartMs_ = 0UL;
+        }
+    } else {
+        linkMismatchStartMs_ = 0UL;
     }
 
     // Execute scheduled exponential-backoff reconnection (non-blocking)
@@ -286,6 +448,24 @@ void WiFiManager::tick() {
         state_          = NetworkState::NET_CONNECTING;
         staState_       = StaLinkState::STA_CONNECTING;
         connectStartMs_ = nowMs;
+        driver_.setMode(
+            (cfg_.operatingMode == WiFiOperatingMode::AP_STATION &&
+             cfg_.apPolicy == ApAvailabilityPolicy::EXPLICIT_LOCAL_AP)
+                ? WiFiOperatingMode::AP_STATION
+                : WiFiOperatingMode::STATION);
+        driver_.startStaConnect(cfg_.staSsid, cfg_.staPassword,
+                                cfg_.staticIp.enabled ? &cfg_.staticIp : nullptr);
+    } else if (state_ == NetworkState::NET_CONNECTION_FAILED && authFailureHalted_ &&
+               everConnectedWithCurrentCreds_ && cfg_.autoReconnectEnabled &&
+               cfg_.hasStaCredentials && nextReconnectMs_ != 0UL &&
+               static_cast<int32_t>(nowMs - nextReconnectMs_) >= 0) {
+        // Bounded slow retry (every WIFI_RECONNECT_MAX_SEC) for previously verified credentials
+        authFailureHalted_ = false;
+        ++reconnectCount_;
+        state_          = NetworkState::NET_CONNECTING;
+        staState_       = StaLinkState::STA_CONNECTING;
+        connectStartMs_ = nowMs;
+        driver_.setMode(WiFiOperatingMode::STATION);
         driver_.startStaConnect(cfg_.staSsid, cfg_.staPassword,
                                 cfg_.staticIp.enabled ? &cfg_.staticIp : nullptr);
     }
@@ -315,6 +495,7 @@ void WiFiManager::refreshAvailability() {
 }
 
 bool WiFiManager::enterProvisioningAp(const char* wpa2Password) {
+    TV_WIFI_LOCK();
     if (!initialized_ || wpa2Password == nullptr || strlen(wpa2Password) < 8U) {
         return false;
     }
@@ -332,22 +513,33 @@ bool WiFiManager::enterProvisioningAp(const char* wpa2Password) {
 }
 
 bool WiFiManager::exitProvisioningAp(bool preserveConnectedSta) {
+    TV_WIFI_LOCK();
     if (!initialized_) {
         return false;
     }
-    candidateTestActive_ = false;
-    driver_.stopSoftAp();
+    const hal::TimeMs nowMs = clock_.millis();
+    const bool wasCandidate = candidateTestActive_;
+    candidateTestActive_    = false;
+
+    // Close SoftAP without disturbing STA channel or tearing down an active STA association.
+    driver_.stopSoftApPreservingSta();
     apState_          = ApLinkState::AP_OFF;
     provRemainingSec_ = 0UL;
 
-    if (preserveConnectedSta && staState_ == StaLinkState::STA_CONNECTED) {
-        driver_.setMode(WiFiOperatingMode::STATION);
+    // Process any immediate driver events generated while closing SoftAP.
+    processDriverEvents(nowMs);
+
+    const bool staHealthy =
+        (staState_ == StaLinkState::STA_CONNECTED) && driver_.isStaAssociated() &&
+        driver_.hasStaIp();
+
+    if ((preserveConnectedSta || (!wasCandidate && cfg_.hasStaCredentials)) && staHealthy) {
         state_ = NetworkState::NET_CONNECTED;
     } else if (cfg_.hasStaCredentials && cfg_.operatingMode != WiFiOperatingMode::WIFI_DISABLED) {
         driver_.setMode(WiFiOperatingMode::STATION);
         state_          = NetworkState::NET_CONNECTING;
         staState_       = StaLinkState::STA_CONNECTING;
-        connectStartMs_ = clock_.millis();
+        connectStartMs_ = nowMs;
         driver_.startStaConnect(cfg_.staSsid, cfg_.staPassword,
                                 cfg_.staticIp.enabled ? &cfg_.staticIp : nullptr);
     } else {
@@ -360,25 +552,30 @@ bool WiFiManager::exitProvisioningAp(bool preserveConnectedSta) {
 }
 
 bool WiFiManager::beginCandidateStaTest(const char* ssid, const char* password) {
+    TV_WIFI_LOCK();
     if (!NetworkConfigStore::validateStaCredentials(ssid, password)) {
         return false;
     }
+    const hal::TimeMs nowMs = clock_.millis();
     // Drain any stale pre-candidate STA events so old GOT_IP/DISCONNECT cannot spoof candidate result!
-    processDriverEvents(clock_.millis());
+    processDriverEvents(nowMs);
+    driver_.abortActiveScan();
 
-    candidateTestActive_    = true;
+    // Initialize timestamp BEFORE enabling candidateTestActive_ (eliminates timeout race).
+    connectStartMs_         = nowMs;
     candidateTestSucceeded_ = false;
     candidateTestFailed_    = false;
     strncpy(candidateSsid_, ssid, sizeof(candidateSsid_) - 1U);
     candidateSsid_[sizeof(candidateSsid_) - 1U] = '\0';
+    staState_               = StaLinkState::STA_CONNECTING;
+    candidateTestActive_    = true;
 
-    connectStartMs_ = clock_.millis();
-    staState_       = StaLinkState::STA_CONNECTING;
     driver_.setMode(WiFiOperatingMode::AP_STATION);
     return driver_.startStaConnect(ssid, password, nullptr);
 }
 
 bool WiFiManager::commitCandidateCredentials(const char* ssid, const char* password) {
+    TV_WIFI_LOCK();
     if (!candidateTestSucceeded_ || !NetworkConfigStore::validateStaCredentials(ssid, password)) {
         return false;
     }
@@ -390,20 +587,24 @@ bool WiFiManager::commitCandidateCredentials(const char* ssid, const char* passw
     strncpy(updated.staPassword, password, sizeof(updated.staPassword) - 1U);
     updated.staPassword[sizeof(updated.staPassword) - 1U] = '\0';
     strncpy(updated.lastConnectedSsid, ssid, sizeof(updated.lastConnectedSsid) - 1U);
+    updated.lastConnectedSsid[sizeof(updated.lastConnectedSsid) - 1U] = '\0';
     updated.lastSuccessfulChannel = driver_.getStaChannel();
     ++updated.networkConfigRevision;
 
     if (configStore_.save(updated) != storage::StorageResult::SUCCESS) {
         return false;
     }
-    cfg_                 = updated;
-    authFailureHalted_   = false;
-    consecutiveFailures_ = 0U;
+    cfg_                           = updated;
+    authFailureHalted_             = false;
+    everConnectedWithCurrentCreds_ = true;
+    consecutiveFailures_           = 0U;
+    nextReconnectMs_               = 0UL;
     pushEvent(NetworkEventType::EVT_PROVISIONING_COMPLETED, clock_.millis());
     return true;
 }
 
 void WiFiManager::abortCandidateStaTest() {
+    TV_WIFI_LOCK();
     candidateTestActive_    = false;
     candidateTestSucceeded_ = false;
     candidateTestFailed_    = false;
@@ -412,6 +613,7 @@ void WiFiManager::abortCandidateStaTest() {
 }
 
 NetworkCommandResult WiFiManager::requestAsyncScan() {
+    TV_WIFI_LOCK();
     const hal::TimeMs nowMs = clock_.millis();
     if (state_ == NetworkState::NET_DISABLED) {
         return {NetworkCommandResultCode::RES_REJECTED_STATE, "wifi_disabled"};
@@ -426,13 +628,14 @@ NetworkCommandResult WiFiManager::requestAsyncScan() {
         scanStatus_ = ScanStatus::SCAN_FAILED;
         return {NetworkCommandResultCode::RES_FAILED, "scan_start_err"};
     }
-    if (apState_ == ApLinkState::AP_OFF) {
+    if (apState_ == ApLinkState::AP_OFF && staState_ != StaLinkState::STA_CONNECTED) {
         state_ = NetworkState::NET_SCANNING;
     }
     return {NetworkCommandResultCode::RES_ACCEPTED, "scan_started"};
 }
 
 size_t WiFiManager::getCachedScanResults(ScannedNetworkInfo* outBuf, size_t maxResults) const {
+    TV_WIFI_LOCK();
     if (outBuf == nullptr || maxResults == 0U) {
         return 0U;
     }
@@ -444,6 +647,7 @@ size_t WiFiManager::getCachedScanResults(ScannedNetworkInfo* outBuf, size_t maxR
 }
 
 storage::StorageResult WiFiManager::resetNetworkConfiguration() {
+    TV_WIFI_LOCK();
     driver_.disconnectSta();
     driver_.stopSoftAp();
     const storage::StorageResult st = configStore_.resetNetworkConfig();
@@ -453,6 +657,9 @@ storage::StorageResult WiFiManager::resetNetworkConfiguration() {
     state_                          = NetworkState::NET_UNPROVISIONED;
     consecutiveFailures_            = 0U;
     authFailureHalted_              = false;
+    everConnectedWithCurrentCreds_  = false;
+    nextReconnectMs_                = 0UL;
+    linkMismatchStartMs_            = 0UL;
     internetKnown_                  = false;
     internetVerified_               = false;
     refreshAvailability();
@@ -460,6 +667,7 @@ storage::StorageResult WiFiManager::resetNetworkConfiguration() {
 }
 
 NetworkCommandResult WiFiManager::executeCommand(const NetworkCommand& cmd) {
+    TV_WIFI_LOCK();
     const hal::TimeMs nowMs = clock_.millis();
     if (!cmd.authorized) {
         return {NetworkCommandResultCode::RES_REJECTED_UNAUTHORIZED, "unauthorized"};
@@ -513,17 +721,21 @@ NetworkCommandResult WiFiManager::executeCommand(const NetworkCommand& cmd) {
             cfg_.operatingMode     = WiFiOperatingMode::STATION;
             ++cfg_.networkConfigRevision;
             configStore_.save(cfg_);
-            authFailureHalted_   = false;
-            consecutiveFailures_ = 0U;
-            state_               = NetworkState::NET_CONNECTING;
-            staState_            = StaLinkState::STA_CONNECTING;
-            connectStartMs_      = nowMs;
+            authFailureHalted_             = false;
+            everConnectedWithCurrentCreds_ = false;
+            consecutiveFailures_           = 0U;
+            nextReconnectMs_               = 0UL;
+            state_                         = NetworkState::NET_CONNECTING;
+            staState_                      = StaLinkState::STA_CONNECTING;
+            connectStartMs_                = nowMs;
             driver_.setMode(WiFiOperatingMode::STATION);
             driver_.startStaConnect(cfg_.staSsid, cfg_.staPassword,
                                     cfg_.staticIp.enabled ? &cfg_.staticIp : nullptr);
             return {NetworkCommandResultCode::RES_ACCEPTED, "connecting"};
 
         case NetworkCommandType::DISCONNECT_NETWORK:
+            lastDisconnectReason_      = WiFiDisconnectReason::REASON_USER_REQUESTED;
+            lastDisconnectIntentional_ = true;
             driver_.disconnectSta();
             state_    = NetworkState::NET_DISCONNECTED;
             staState_ = StaLinkState::STA_DISCONNECTED;
@@ -536,6 +748,7 @@ NetworkCommandResult WiFiManager::executeCommand(const NetworkCommand& cmd) {
             }
             authFailureHalted_   = false;
             consecutiveFailures_ = 0U;
+            nextReconnectMs_     = 0UL;
             state_               = NetworkState::NET_CONNECTING;
             staState_            = StaLinkState::STA_CONNECTING;
             connectStartMs_      = nowMs;
@@ -554,6 +767,7 @@ NetworkCommandResult WiFiManager::executeCommand(const NetworkCommand& cmd) {
 }
 
 void WiFiManager::setInternetStatus(bool verified, bool known) {
+    TV_WIFI_LOCK();
     internetKnown_    = known;
     internetVerified_ = verified;
     refreshAvailability();
@@ -561,20 +775,29 @@ void WiFiManager::setInternetStatus(bool verified, bool known) {
 
 void WiFiManager::setTimeSyncTelemetry(timesvc::TimeValidity validity, uint64_t lastEpochSec,
                                        uint32_t syncAgeSec) {
+    TV_WIFI_LOCK();
     timeValidity_         = validity;
     lastTimeSyncEpochSec_ = lastEpochSec;
     timeSyncAgeSec_       = syncAgeSec;
 }
 
+void WiFiManager::configureCoexistencePowerSave(bool bleActive) {
+    TV_WIFI_LOCK();
+    driver_.configureCoexistencePowerSave(bleActive);
+}
+
 NetworkTelemetrySnapshot WiFiManager::getTelemetrySnapshot() const {
+    TV_WIFI_LOCK();
     NetworkTelemetrySnapshot t{};
+    const hal::TimeMs nowMs   = clock_.millis();
     t.wifiEnabled             = (state_ != NetworkState::NET_DISABLED);
     t.configuredMode          = cfg_.operatingMode;
     t.networkState            = state_;
     t.staState                = staState_;
     t.apState                 = apState_;
     t.availability            = availability_;
-    if (staState_ == StaLinkState::STA_CONNECTED || staState_ == StaLinkState::STA_CONNECTING) {
+    if (staState_ == StaLinkState::STA_CONNECTED || staState_ == StaLinkState::STA_CONNECTING ||
+        staState_ == StaLinkState::STA_ASSOCIATED_NO_IP) {
         strncpy(t.connectedSsid, candidateTestActive_ ? candidateSsid_ : cfg_.staSsid,
                 sizeof(t.connectedSsid) - 1U);
     }
@@ -588,7 +811,7 @@ NetworkTelemetrySnapshot WiFiManager::getTelemetrySnapshot() const {
 
     t.apClientCount           = driver_.getSoftApClientCount();
     t.connectionDurationSec   = (staState_ == StaLinkState::STA_CONNECTED)
-                                    ? ((clock_.millis() - connectedSinceMs_) / 1000UL)
+                                    ? ((nowMs - connectedSinceMs_) / 1000UL)
                                     : 0UL;
     t.reconnectCount          = reconnectCount_;
     t.consecutiveFailures     = consecutiveFailures_;
@@ -606,6 +829,20 @@ NetworkTelemetrySnapshot WiFiManager::getTelemetrySnapshot() const {
     t.networkTaskHealthy      = initialized_;
     t.networkConfigRevision   = cfg_.networkConfigRevision;
     t.snapshotSequence        = ++snapSeq_;
+
+    t.lastRawDisconnectCode      = lastRawDisconnectCode_;
+    t.lastDisconnectIntentional  = lastDisconnectIntentional_;
+    t.lastConnectionDurationSec  = lastConnectionDurationSec_;
+    t.unexpectedDisconnectCount  = unexpectedDisconnectCount_;
+    t.intentionalDisconnectCount = intentionalDisconnectCount_;
+    if ((state_ == NetworkState::NET_RECONNECT_WAIT ||
+         (state_ == NetworkState::NET_CONNECTION_FAILED && nextReconnectMs_ != 0UL)) &&
+        static_cast<int32_t>(nextReconnectMs_ - nowMs) > 0) {
+        t.nextReconnectDelaySec = (nextReconnectMs_ - nowMs) / 1000UL;
+    } else {
+        t.nextReconnectDelaySec = 0UL;
+    }
+    t.staChannel = driver_.getStaChannel();
     return t;
 }
 

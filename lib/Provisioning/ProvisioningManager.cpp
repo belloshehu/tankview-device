@@ -85,7 +85,11 @@ void ProvisioningManager::tick() {
     }
 
     if (session_.isExpired(nowMs)) {
-        stopProvisioning(false);
+        const bool preserveSta =
+            (stage_ == ProvisioningStage::PROV_SUCCEEDED) ||
+            (wifi_.getStaState() == network::StaLinkState::STA_CONNECTED &&
+             wifi_.getConfig().hasStaCredentials && !wifi_.isCandidateTestInProgress());
+        stopProvisioning(preserveSta);
         return;
     }
 
@@ -154,7 +158,11 @@ ProvisioningRequestStatus ProvisioningManager::cancelProvisioning(const char* to
         return rateLimited ? ProvisioningRequestStatus::REQ_RATE_LIMITED
                            : ProvisioningRequestStatus::REQ_UNAUTHORIZED;
     }
-    stopProvisioning(false);
+    const bool preserveSta =
+        (stage_ == ProvisioningStage::PROV_SUCCEEDED) ||
+        (wifi_.getStaState() == network::StaLinkState::STA_CONNECTED &&
+         wifi_.getConfig().hasStaCredentials && !wifi_.isCandidateTestInProgress());
+    stopProvisioning(preserveSta);
     return ProvisioningRequestStatus::REQ_OK;
 }
 

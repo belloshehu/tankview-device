@@ -56,6 +56,8 @@ private:
     char*                           reqBodyBuf_;
     char*                           respBodyBuf_;
     uint8_t*                        staticChunkBuf_;
+    api::ApiRequest*                apiReqScratch_;
+    api::ApiResponse*               apiRespScratch_;
     uint8_t*                        tlsCertPem_;
     uint8_t*                        tlsKeyPem_;
 

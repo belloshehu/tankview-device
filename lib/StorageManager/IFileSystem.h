@@ -32,6 +32,34 @@ public:
     virtual StorageResult writeFile(const char* path, const uint8_t* data, size_t len) = 0;
     virtual StorageResult readSlice(const char* path, size_t offset, uint8_t* outBuf,
                                     size_t maxLen, size_t& outRead) const = 0;
+
+    // Stream a file sequentially from start to EOF using a single open handle where supported.
+    // Callback returns false to stop streaming early (e.g., client socket closed).
+    virtual StorageResult streamFile(
+        const char* path, uint8_t* chunkBuf, size_t chunkCap,
+        bool (*onChunk)(const uint8_t* data, size_t len, void* ctx), void* ctx) const {
+        if (!isMounted()) {
+            return StorageResult::NOT_INITIALIZED;
+        }
+        if (path == nullptr || chunkBuf == nullptr || chunkCap == 0U || onChunk == nullptr) {
+            return StorageResult::INVALID_DATA;
+        }
+        const size_t total = fileSize(path);
+        size_t offset      = 0U;
+        while (offset < total) {
+            size_t got = 0U;
+            const StorageResult r = readSlice(path, offset, chunkBuf, chunkCap, got);
+            if (r != StorageResult::SUCCESS || got == 0U) {
+                return (r == StorageResult::SUCCESS) ? StorageResult::READ_FAILED : r;
+            }
+            if (!onChunk(chunkBuf, got, ctx)) {
+                return StorageResult::SUCCESS;
+            }
+            offset += got;
+        }
+        return StorageResult::SUCCESS;
+    }
+
     virtual StorageResult truncateFile(const char* path, size_t newSize) = 0;
     virtual StorageResult removeFile(const char* path) = 0;
     virtual StorageResult renameFile(const char* fromPath, const char* toPath) = 0;

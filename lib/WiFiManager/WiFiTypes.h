@@ -75,7 +75,8 @@ enum class WiFiDisconnectReason : uint8_t {
     REASON_DHCP_FAILED,
     REASON_BEACON_LOST,
     REASON_ASSOC_LOST,
-    REASON_RADIO_ERROR
+    REASON_RADIO_ERROR,
+    REASON_HANDSHAKE_TIMEOUT
 };
 
 inline const char* networkStateToStr(NetworkState s) {
@@ -149,8 +150,64 @@ inline const char* disconnectReasonToStr(WiFiDisconnectReason r) {
             return "LINK_LOST";
         case WiFiDisconnectReason::REASON_RADIO_ERROR:
             return "RADIO_ERR";
+        case WiFiDisconnectReason::REASON_HANDSHAKE_TIMEOUT:
+            return "HS_TIMEOUT";
         default:
             return "UNKNOWN";
+    }
+}
+
+// Secret-free human-readable description for raw ESP-IDF / IEEE 802.11 reason codes.
+inline const char* espWifiReasonToStr(uint8_t rawReason) {
+    switch (rawReason) {
+        case 0U:
+            return "NONE";
+        case 1U:
+            return "UNSPECIFIED";
+        case 2U:
+            return "AUTH_EXPIRE";
+        case 3U:
+            return "AUTH_LEAVE";
+        case 4U:
+            return "ASSOC_EXPIRE";
+        case 5U:
+            return "ASSOC_TOOMANY";
+        case 6U:
+            return "NOT_AUTHED";
+        case 7U:
+            return "NOT_ASSOCED";
+        case 8U:
+            return "ASSOC_LEAVE";
+        case 9U:
+            return "ASSOC_NOT_AUTHED";
+        case 14U:
+            return "MIC_FAILURE";
+        case 15U:
+            return "4WAY_HS_TIMEOUT";
+        case 16U:
+            return "GTK_UPDATE_TIMEOUT";
+        case 17U:
+            return "IE_4WAY_DIFFERS";
+        case 23U:
+            return "802_1X_AUTH_FAIL";
+        case 200U:
+            return "BEACON_TIMEOUT";
+        case 201U:
+            return "NO_AP_FOUND";
+        case 202U:
+            return "AUTH_FAIL";
+        case 203U:
+            return "ASSOC_FAIL";
+        case 204U:
+            return "HANDSHAKE_TIMEOUT";
+        case 205U:
+            return "CONNECTION_FAIL";
+        case 206U:
+            return "AP_TSF_RESET";
+        case 207U:
+            return "ROAMING";
+        default:
+            return "OTHER";
     }
 }
 
@@ -236,7 +293,8 @@ enum class NetworkEventType : uint8_t {
     EVT_PROVISIONING_COMPLETED,
     EVT_PROVISIONING_TIMEOUT,
     EVT_NTP_SYNCED,
-    EVT_NTP_FAILED
+    EVT_NTP_FAILED,
+    EVT_STA_LOST_IP
 };
 
 struct NetworkEvent {
@@ -284,6 +342,14 @@ struct NetworkTelemetrySnapshot {
     bool                  networkTaskHealthy;
     uint32_t              networkConfigRevision;
     uint32_t              snapshotSequence;
+
+    uint8_t               lastRawDisconnectCode;
+    bool                  lastDisconnectIntentional;
+    uint32_t              lastConnectionDurationSec;
+    uint32_t              unexpectedDisconnectCount;
+    uint32_t              intentionalDisconnectCount;
+    uint32_t              nextReconnectDelaySec;
+    uint8_t               staChannel;
 };
 
 }  // namespace network

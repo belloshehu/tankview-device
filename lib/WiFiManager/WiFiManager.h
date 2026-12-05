@@ -4,6 +4,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef ARDUINO
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#endif
+
 #include "DeviceIdentity.h"
 #include "HalInterfaces.h"
 #include "IWiFiDriver.h"
@@ -21,6 +26,7 @@ class WiFiManager {
 public:
     WiFiManager(IWiFiDriver& driver, const hal::IClock& clock,
                 identity::DeviceIdentityService& identity, NetworkConfigStore& configStore);
+    ~WiFiManager();
 
     // Non-blocking boot init: loads saved dual-slot network config & determines initial state
     // (never blocks waiting for Wi-Fi; preserves 100% offline functionality).
@@ -53,6 +59,7 @@ public:
     void setInternetStatus(bool verified, bool known);
     void setTimeSyncTelemetry(timesvc::TimeValidity validity, uint64_t lastEpochSec,
                               uint32_t syncAgeSec);
+    void configureCoexistencePowerSave(bool bleActive);
 
     NetworkState getState() const { return state_; }
     StaLinkState getStaState() const { return staState_; }
@@ -99,7 +106,14 @@ private:
     uint32_t                         reconnectCount_;
     uint8_t                          consecutiveFailures_;
     bool                             authFailureHalted_;
+    bool                             everConnectedWithCurrentCreds_;
     WiFiDisconnectReason             lastDisconnectReason_;
+    uint8_t                          lastRawDisconnectCode_;
+    bool                             lastDisconnectIntentional_;
+    uint32_t                         lastConnectionDurationSec_;
+    uint32_t                         unexpectedDisconnectCount_;
+    uint32_t                         intentionalDisconnectCount_;
+    hal::TimeMs                      linkMismatchStartMs_;
 
     // Candidate verification state during provisioning (verify-before-commit!)
     bool                             candidateTestActive_;
@@ -123,6 +137,9 @@ private:
     size_t                           evtHead_;
     size_t                           evtCount_;
     mutable uint32_t                 snapSeq_;
+#ifdef ARDUINO
+    mutable SemaphoreHandle_t        lock_;
+#endif
 };
 
 }  // namespace network

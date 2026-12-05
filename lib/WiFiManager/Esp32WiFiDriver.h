@@ -30,10 +30,14 @@ public:
     bool startSoftAp(const char* ssid, const char* wpa2Password, const uint8_t ip[4],
                      const uint8_t subnet[4], uint8_t channel, uint8_t maxClients) override;
     bool stopSoftAp() override;
+    bool stopSoftApPreservingSta() override;
 
     bool startAsyncScan() override;
     bool isScanComplete() const override;
     size_t collectScanResults(ScannedNetworkInfo* outBuf, size_t maxResults) override;
+    void abortActiveScan() override;
+    void configureCoexistencePowerSave(bool bleActive) override;
+    bool isAlreadyConnectedTo(const char* ssid) const override;
 
     bool popDriverEvent(WiFiDriverEvent& outEvt) override;
 
@@ -47,9 +51,12 @@ public:
 
 private:
     static void enqueueFromCallback(const WiFiDriverEvent& evt);
-    static QueueHandle_t sEventQueue_;
-    bool                 initialized_;
-    bool                 scanActive_;
+    static QueueHandle_t    sEventQueue_;
+    static volatile uint8_t sIntentionalDisconnectPending_;
+    bool                    initialized_;
+    bool                    scanActive_;
+    bool                    staticIpApplied_;
+    bool                    bleCoexActive_;
 };
 
 }  // namespace network

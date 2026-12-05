@@ -51,6 +51,7 @@ private:
 #ifdef ARDUINO
     httpd_handle_t server_;
     DNSServer      dnsServer_;
+    char*          respScratchBuf_;
     static esp_err_t handleRoot(httpd_req_t* req);
     static esp_err_t handleStatus(httpd_req_t* req);
     static esp_err_t handleScan(httpd_req_t* req);

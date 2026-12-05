@@ -125,6 +125,33 @@ StorageResult LittleFsAdapter::readSlice(const char* path, size_t offset, uint8_
     return StorageResult::SUCCESS;
 }
 
+StorageResult LittleFsAdapter::streamFile(
+    const char* path, uint8_t* chunkBuf, size_t chunkCap,
+    bool (*onChunk)(const uint8_t* data, size_t len, void* ctx), void* ctx) const {
+    if (!mounted_) {
+        return StorageResult::NOT_INITIALIZED;
+    }
+    if (path == nullptr || chunkBuf == nullptr || chunkCap == 0U || onChunk == nullptr) {
+        return StorageResult::INVALID_DATA;
+    }
+    File f = LittleFS.open(path, FILE_READ);
+    if (!f) {
+        return StorageResult::NOT_FOUND;
+    }
+    for (;;) {
+        const size_t got = f.read(chunkBuf, chunkCap);
+        if (got == 0U) {
+            break;
+        }
+        if (!onChunk(chunkBuf, got, ctx)) {
+            f.close();
+            return StorageResult::SUCCESS;
+        }
+    }
+    f.close();
+    return StorageResult::SUCCESS;
+}
+
 StorageResult LittleFsAdapter::truncateFile(const char* path, size_t newSize) {
     if (!mounted_) {
         return StorageResult::NOT_INITIALIZED;

@@ -37,6 +37,7 @@ WebServerManager::WebServerManager(IHttpTransport& transport, api::ApiRouter& ap
       port_(app_config::HTTP_SERVER_PORT),
       initFailed_(false),
       mdnsHttpAdvertised_(false),
+      startRetryCooldownTicks_(0U),
       startCount_(0UL),
       stopCount_(0UL) {
     wsManager_.attachFrameSink(&transport_);
@@ -61,19 +62,28 @@ void WebServerManager::tick(const tasks::MulticoreDiagnosticsSnapshot* mcDiag) {
     const bool wantRun = shouldServerRun();
 
     if (wantRun && !transport_.isRunning()) {
-        HttpTransportHandlers h{&apiRouter_, &staticServer_, &wsManager_, &telemetry_};
-        if (transport_.start(port_, h)) {
-            initFailed_ = false;
-            ++startCount_;
+        if (startRetryCooldownTicks_ > 0U) {
+            --startRetryCooldownTicks_;
         } else {
-            // Non-fatal: local control, safety & GLCD keep running normally!
-            initFailed_ = true;
+            HttpTransportHandlers h{&apiRouter_, &staticServer_, &wsManager_, &telemetry_};
+            if (transport_.start(port_, h)) {
+                initFailed_              = false;
+                startRetryCooldownTicks_ = 0U;
+                ++startCount_;
+            } else {
+                // Non-fatal: back off ~3 s (30 x 100 ms ticks) to avoid heap thrashing!
+                initFailed_              = true;
+                startRetryCooldownTicks_ = 30U;
+            }
         }
-    } else if (!wantRun && transport_.isRunning()) {
-        wsManager_.disconnectAll();
-        transport_.stop();
-        mdnsHttpAdvertised_ = false;
-        ++stopCount_;
+    } else if (!wantRun) {
+        startRetryCooldownTicks_ = 0U;
+        if (transport_.isRunning()) {
+            wsManager_.disconnectAll();
+            transport_.stop();
+            mdnsHttpAdvertised_ = false;
+            ++stopCount_;
+        }
     }
 
     // Advertise _http._tcp via mDNS when operational STA + server active

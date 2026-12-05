@@ -43,6 +43,11 @@ public:
     bool readChunk(const StaticFileDescriptor& desc, size_t offset, uint8_t* outBuf, size_t maxLen,
                    size_t& outRead) const;
 
+    // Stream entire resolved file sequentially with a single open file handle.
+    bool streamFile(const StaticFileDescriptor& desc, uint8_t* chunkBuf, size_t chunkCap,
+                    bool (*onChunk)(const uint8_t* data, size_t len, void* ctx),
+                    void* ctx) const;
+
     static bool isSafeRequestPath(const char* uri);
     static const char* mimeTypeForPath(const char* path);
     static const char* cacheControlForPath(const char* path);

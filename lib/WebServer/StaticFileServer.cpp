@@ -204,5 +204,16 @@ bool StaticFileServer::readChunk(const StaticFileDescriptor& desc, size_t offset
            storage::StorageResult::SUCCESS;
 }
 
+bool StaticFileServer::streamFile(
+    const StaticFileDescriptor& desc, uint8_t* chunkBuf, size_t chunkCap,
+    bool (*onChunk)(const uint8_t* data, size_t len, void* ctx), void* ctx) const {
+    if (fs_ == nullptr || desc.status != StaticResolveStatus::STATIC_OK || chunkBuf == nullptr ||
+        chunkCap == 0U || onChunk == nullptr) {
+        return false;
+    }
+    return fs_->streamFile(desc.resolvedPath, chunkBuf, chunkCap, onChunk, ctx) ==
+           storage::StorageResult::SUCCESS;
+}
+
 }  // namespace staticfiles
 }  // namespace tankview

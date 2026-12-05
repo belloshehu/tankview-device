@@ -72,7 +72,11 @@ uint32_t Esp32SystemHealthProvider::getFlashChipSizeBytes() const {
 }
 
 uint32_t Esp32SystemHealthProvider::getSketchSizeBytes() const {
-    return static_cast<uint32_t>(ESP.getSketchSize());
+    static uint32_t sCachedSketchSize = 0UL;
+    if (sCachedSketchSize == 0UL) {
+        sCachedSketchSize = static_cast<uint32_t>(ESP.getSketchSize());
+    }
+    return sCachedSketchSize;
 }
 
 uint32_t Esp32SystemHealthProvider::getFreeSketchSpaceBytes() const {

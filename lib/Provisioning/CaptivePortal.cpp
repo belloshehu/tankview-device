@@ -2,9 +2,11 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef ARDUINO
+#include <Arduino.h>
 #include <WiFi.h>
 #endif
 
@@ -50,7 +52,8 @@ CaptivePortal::CaptivePortal(ProvisioningManager& provMgr, network::WiFiManager&
 #ifdef ARDUINO
       ,
       server_(nullptr),
-      dnsServer_()
+      dnsServer_(),
+      respScratchBuf_(nullptr)
 #endif
 {
 }
@@ -202,20 +205,33 @@ bool CaptivePortal::start() {
         return true;
     }
 #ifdef ARDUINO
+    if (respScratchBuf_ == nullptr) {
+        respScratchBuf_ = static_cast<char*>(calloc(1U, 2400U));
+        if (respScratchBuf_ == nullptr) {
+            Serial.println("[PORTAL] start failed: scratch_oom");
+            return false;
+        }
+    }
+
     const network::NetworkConfiguration& cfg = wifi_.getConfig();
     IPAddress apIp(cfg.apIp[0], cfg.apIp[1], cfg.apIp[2], cfg.apIp[3]);
     dnsServer_.start(53U, "*", apIp);
 
     httpd_config_t hcfg    = HTTPD_DEFAULT_CONFIG();
     hcfg.server_port       = 80U;
-    hcfg.max_open_sockets  = 3U;  // Bounded sockets on 320 KB DRAM
+    hcfg.max_open_sockets  = 3U;   // Bounded sockets on 320 KB DRAM
+    hcfg.max_uri_handlers  = 12U;  // All 9 provisioning & captive-portal routes fit cleanly
     hcfg.lru_purge_enable  = true;
-    hcfg.stack_size        = 4096U;
-    hcfg.core_id           = 0;   // Pin HTTP server strictly to Core 0!
+    hcfg.stack_size        = 6144U;  // Safe margin for httpd + lwIP + provisioning handlers
+    hcfg.core_id           = 0;      // Pin HTTP server strictly to Core 0!
 
-    if (httpd_start(&server_, &hcfg) != ESP_OK) {
+    const esp_err_t startErr = httpd_start(&server_, &hcfg);
+    if (startErr != ESP_OK) {
+        Serial.printf("[PORTAL] httpd_start failed err=%d\n", static_cast<int>(startErr));
         dnsServer_.stop();
         server_ = nullptr;
+        free(respScratchBuf_);
+        respScratchBuf_ = nullptr;
         return false;
     }
 
@@ -226,7 +242,11 @@ bool CaptivePortal::start() {
         u.method   = method;
         u.handler  = handler;
         u.user_ctx = this;
-        httpd_register_uri_handler(server_, &u);
+        const esp_err_t rc = httpd_register_uri_handler(server_, &u);
+        if (rc != ESP_OK) {
+            Serial.printf("[PORTAL] uri register failed path=%s err=%d\n", uri,
+                          static_cast<int>(rc));
+        }
     };
 
     reg("/", HTTP_GET, handleRoot);
@@ -238,6 +258,8 @@ bool CaptivePortal::start() {
     reg("/generate_204", HTTP_GET, handleCaptiveRedirect);
     reg("/hotspot-detect.html", HTTP_GET, handleCaptiveRedirect);
     reg("/connecttest.txt", HTTP_GET, handleCaptiveRedirect);
+    Serial.printf("[PORTAL] started port=80 apIp=%u.%u.%u.%u\n", cfg.apIp[0], cfg.apIp[1],
+                  cfg.apIp[2], cfg.apIp[3]);
 #endif
     running_ = true;
     return true;
@@ -253,6 +275,12 @@ void CaptivePortal::stop() {
         httpd_stop(server_);
         server_ = nullptr;
     }
+    if (respScratchBuf_ != nullptr) {
+        memset(respScratchBuf_, 0, 2400U);
+        free(respScratchBuf_);
+        respScratchBuf_ = nullptr;
+    }
+    Serial.println("[PORTAL] stopped");
 #endif
     running_ = false;
 }
@@ -269,11 +297,14 @@ void CaptivePortal::tick() {
 #ifdef ARDUINO
 esp_err_t CaptivePortal::handleRoot(httpd_req_t* req) {
     CaptivePortal* self = static_cast<CaptivePortal*>(req->user_ctx);
-    char html[2400];
-    const size_t n = self->renderPortalHtml(html, sizeof(html));
+    if (self == nullptr || self->respScratchBuf_ == nullptr) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Portal unavailable");
+        return ESP_OK;
+    }
+    const size_t n = self->renderPortalHtml(self->respScratchBuf_, 2400U);
     httpd_resp_set_type(req, "text/html");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_send(req, html, static_cast<ssize_t>(n));
+    return httpd_resp_send(req, self->respScratchBuf_, static_cast<ssize_t>(n));
 }
 
 esp_err_t CaptivePortal::handleStatus(httpd_req_t* req) {
@@ -286,16 +317,19 @@ esp_err_t CaptivePortal::handleStatus(httpd_req_t* req) {
 
 esp_err_t CaptivePortal::handleScan(httpd_req_t* req) {
     CaptivePortal* self = static_cast<CaptivePortal*>(req->user_ctx);
+    if (self == nullptr || self->respScratchBuf_ == nullptr) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Portal unavailable");
+        return ESP_OK;
+    }
     char q[64] = {0};
     char tok[24] = {0};
     if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) {
         extractFormField(q, "token", tok, sizeof(tok));
     }
     self->prov_.triggerScan(tok);
-    char json[1280];
-    const size_t n = self->renderScanJson(json, sizeof(json));
+    const size_t n = self->renderScanJson(self->respScratchBuf_, 1280U);
     httpd_resp_set_type(req, "application/json");
-    return httpd_resp_send(req, json, static_cast<ssize_t>(n));
+    return httpd_resp_send(req, self->respScratchBuf_, static_cast<ssize_t>(n));
 }
 
 esp_err_t CaptivePortal::handleConnect(httpd_req_t* req) {
@@ -313,6 +347,7 @@ esp_err_t CaptivePortal::handleConnect(httpd_req_t* req) {
     const ProvisioningRequestStatus st =
         self->handleConnectFormPayload(body, static_cast<size_t>(r));
     memset(body, 0, sizeof(body));
+    Serial.printf("[PORTAL] connect_req status=%u\n", static_cast<unsigned>(st));
     if (st == ProvisioningRequestStatus::REQ_UNAUTHORIZED) {
         httpd_resp_set_status(req, "403 Forbidden");
         return httpd_resp_sendstr(req, "{\"err\":\"unauthorized\"}");

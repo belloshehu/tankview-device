@@ -12,6 +12,8 @@ namespace network {
 struct WiFiDriverEvent {
     NetworkEventType     type;
     WiFiDisconnectReason reason;
+    uint8_t              rawReasonCode;
+    bool                 intentional;
 };
 
 // Hardware-independent Wi-Fi driver abstraction (ESP32 WiFi on target, MockWiFiDriver on host).
@@ -30,10 +32,14 @@ public:
     virtual bool startSoftAp(const char* ssid, const char* wpa2Password, const uint8_t ip[4],
                              const uint8_t subnet[4], uint8_t channel, uint8_t maxClients) = 0;
     virtual bool stopSoftAp() = 0;
+    virtual bool stopSoftApPreservingSta() { return stopSoftAp(); }
 
     virtual bool startAsyncScan() = 0;
     virtual bool isScanComplete() const = 0;
     virtual size_t collectScanResults(ScannedNetworkInfo* outBuf, size_t maxResults) = 0;
+    virtual void abortActiveScan() {}
+    virtual void configureCoexistencePowerSave(bool /*bleActive*/) {}
+    virtual bool isAlreadyConnectedTo(const char* /*ssid*/) const { return false; }
 
     virtual bool popDriverEvent(WiFiDriverEvent& outEvt) = 0;
 

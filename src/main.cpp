@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <esp_bt.h>
 #include <esp_task_wdt.h>
 
 #include "ApiRouter.h"
@@ -231,6 +232,97 @@ uint32_t gActiveCalRev = 1U;
 bool gMdnsStartedForIp = false;
 bool gPostBootTaskHwmLogged = false;
 hal::TimeMs gLastBenchDiagMs = 0U;
+hal::TimeMs gLastWifiDiagMs = 0U;
+bool gWifiDiagBaselineSet = false;
+NetworkState gLastDiagNetState = NetworkState::NET_INITIALIZING;
+StaLinkState gLastDiagStaState = StaLinkState::STA_OFF;
+ApLinkState gLastDiagApState = ApLinkState::AP_OFF;
+uint32_t gLastDiagUnexpDisc = 0UL;
+uint32_t gLastDiagIntentDisc = 0UL;
+bool gLastBleCoexActive = false;
+OperatingProfile gLastAppliedProfile = OperatingProfile::LOCAL_WEB;
+
+const char *diagStaStateStr(StaLinkState s) {
+  switch (s) {
+  case StaLinkState::STA_OFF:
+    return "OFF";
+  case StaLinkState::STA_IDLE:
+    return "IDLE";
+  case StaLinkState::STA_CONNECTING:
+    return "CONNECTING";
+  case StaLinkState::STA_ASSOCIATED_NO_IP:
+    return "ASSOC_NO_IP";
+  case StaLinkState::STA_CONNECTED:
+    return "CONNECTED";
+  case StaLinkState::STA_DISCONNECTED:
+    return "DISCONNECTED";
+  case StaLinkState::STA_FAILED:
+    return "FAILED";
+  default:
+    return "UNKNOWN";
+  }
+}
+
+const char *diagApStateStr(ApLinkState s) {
+  switch (s) {
+  case ApLinkState::AP_OFF:
+    return "OFF";
+  case ApLinkState::AP_PROVISIONING_ACTIVE:
+    return "PROV";
+  case ApLinkState::AP_LOCAL_ACTIVE:
+    return "LOCAL";
+  default:
+    return "UNKNOWN";
+  }
+}
+
+// Lightweight, strictly secret-free Wi-Fi & coexistence diagnostic line.
+// Runs ONLY on Core 0 NetworkTask; never logs Wi-Fi passwords or auth secrets.
+void emitWifiDiagnostics(const char *trigger, hal::TimeMs nowMs) {
+  const NetworkTelemetrySnapshot nt = gWiFiManager.getTelemetrySnapshot();
+  const ResourceTelemetrySnapshot rs = gResourceManager.getSnapshot();
+  const BleDiagnosticsSnapshot bs = gBleManager.getDiagnostics();
+  const WebServerDiagnostics ws = gWebServerManager.getDiagnostics();
+  const char *discKind =
+      (nt.lastDisconnectReason == WiFiDisconnectReason::REASON_NONE &&
+       nt.lastRawDisconnectCode == 0U)
+          ? "NONE"
+          : (nt.lastDisconnectIntentional ? "INTENTIONAL" : "UNEXPECTED");
+
+  Serial.printf(
+      "[WIFI_DIAG] trig=%s up=%lus rst=%s | state=%s sta=%s ap=%s avail=%s "
+      "ssid=%s ch=%u ip=%s rssi=%ddBm connDur=%lus prevDur=%lus | "
+      "disc=%s raw=%u(%s) mapped=%s unexp=%lu intent=%lu reconn=%lu fails=%u "
+      "backoff=%lus | prof=%s press=%s heap=%luB minHeap=%luB block=%luB | "
+      "ble=%s(adv=%s,c=%u) web=%s(starts=%lu,stops=%lu,ws=%u)\n",
+      trigger, static_cast<unsigned long>(nowMs / 1000UL),
+      resetReasonToStr(gSysHealthMonitor.getResetReason()),
+      networkStateToStr(nt.networkState), diagStaStateStr(nt.staState),
+      diagApStateStr(nt.apState), availabilityToStr(nt.availability),
+      nt.connectedSsid[0] != '\0' ? nt.connectedSsid : "-",
+      static_cast<unsigned>(nt.staChannel), nt.localIp,
+      static_cast<int>(nt.rssiDbm),
+      static_cast<unsigned long>(nt.connectionDurationSec),
+      static_cast<unsigned long>(nt.lastConnectionDurationSec), discKind,
+      static_cast<unsigned>(nt.lastRawDisconnectCode),
+      espWifiReasonToStr(nt.lastRawDisconnectCode),
+      disconnectReasonToStr(nt.lastDisconnectReason),
+      static_cast<unsigned long>(nt.unexpectedDisconnectCount),
+      static_cast<unsigned long>(nt.intentionalDisconnectCount),
+      static_cast<unsigned long>(nt.reconnectCount),
+      static_cast<unsigned>(nt.consecutiveFailures),
+      static_cast<unsigned long>(nt.nextReconnectDelaySec),
+      operatingProfileToStr(rs.activeProfile),
+      resourcePressureToStr(rs.pressureState),
+      static_cast<unsigned long>(rs.freeInternalHeapBytes),
+      static_cast<unsigned long>(rs.minFreeHeapBytes),
+      static_cast<unsigned long>(rs.largestFreeBlockBytes),
+      bleLifecycleStateToStr(bs.state), bs.advertising ? "Y" : "N",
+      static_cast<unsigned>(bs.connectedCount), ws.running ? "UP" : "DOWN",
+      static_cast<unsigned long>(ws.startCount),
+      static_cast<unsigned long>(ws.stopCount),
+      static_cast<unsigned>(gWsManager.getActiveClientCount()));
+}
 
 const char *diagSensorTypeStr(SensorType t) {
   switch (t) {
@@ -337,14 +429,18 @@ void emitStartupDiagnostics(const HardwareInitReport &hwReport, bool tasksOk) {
                 static_cast<unsigned>(rSnap.fragmentationPct),
                 static_cast<unsigned long>(rSnap.psramSizeBytes),
                 static_cast<unsigned long>(rSnap.freePsramBytes));
+  const bool webHasIndex = gWebUiFs.isMounted() &&
+                           (gWebUiFs.fileExists("/www/index.html.gz") ||
+                            gWebUiFs.fileExists("/www/index.html"));
   Serial.printf(
-      "[FS]   datafs(0x390000)=%s %lu/%luB | webui(0x360000)=%s %lu/%luB\n",
+      "[FS]   datafs(0x390000)=%s %lu/%luB | webui(0x360000)=%s %lu/%luB index=%s\n",
       gDataFs.isMounted() ? "MOUNTED" : "UNMOUNTED",
       static_cast<unsigned long>(dataUsed),
       static_cast<unsigned long>(dataTotal),
       gWebUiFs.isMounted() ? "MOUNTED" : "UNMOUNTED",
       static_cast<unsigned long>(webUsed),
-      static_cast<unsigned long>(webTotal));
+      static_cast<unsigned long>(webTotal),
+      webHasIndex ? "OK" : "MISSING");
   Serial.printf(
       "[SUB]  Sensor=%s Health=%s Valid=%s | GLCD=%s(ST7567@0x%02X)\n",
       diagSensorTypeStr(gConfigService.getPrimarySensor()),
@@ -365,9 +461,12 @@ void emitStartupDiagnostics(const HardwareInitReport &hwReport, bool tasksOk) {
                 healthIndicatorToStr(pmTel.overallHealth),
                 static_cast<unsigned>(pmTel.activeFindingCount),
                 baselineReadinessToStr(pmTel.pumpBaselineReadiness));
-  Serial.printf("[SUB]  WiFi=%s | BLE=%s(Adv=%s Conn=%u Bonds=%u/%u) | "
+  const NetworkConfiguration &bootNetCfg = gWiFiManager.getConfig();
+  Serial.printf("[SUB]  WiFi=%s(Creds=%s SSID=%s) | BLE=%s(Adv=%s Conn=%u Bonds=%u/%u) | "
                 "Web=%s(TLS=%s WS=%u)\n",
                 networkStateToStr(gWiFiManager.getState()),
+                bootNetCfg.hasStaCredentials ? "SAVED" : "NONE",
+                bootNetCfg.hasStaCredentials ? bootNetCfg.staSsid : "-",
                 bleLifecycleStateToStr(bleTel.state),
                 bleTel.advertising ? "YES" : "NO",
                 static_cast<unsigned>(bleTel.connectedCount),
@@ -872,7 +971,11 @@ void networkTaskStep(void * /*ctx*/) {
     if (cmd.type == NetworkCommandType::START_PROVISIONING) {
       gProvisioningManager.startProvisioning();
     } else if (cmd.type == NetworkCommandType::STOP_PROVISIONING) {
-      gProvisioningManager.stopProvisioning(false);
+      const bool preserveSta =
+          (gWiFiManager.getStaState() == StaLinkState::STA_CONNECTED &&
+           gWiFiManager.getConfig().hasStaCredentials &&
+           !gWiFiManager.isCandidateTestInProgress());
+      gProvisioningManager.stopProvisioning(preserveSta);
     } else if (cmd.type == NetworkCommandType::SYNCHRONIZE_TIME) {
       gNtpSyncManager.requestImmediateSync();
     } else {
@@ -950,13 +1053,52 @@ void networkTaskStep(void * /*ctx*/) {
   rIn.resourcePressure = gResourceManager.getPressureState();
   gAppCoordinator.evaluateReadiness(rIn);
 
+  // Apply runtime OperatingProfile changes cleanly (never auto-restarts pump).
+  const OperatingProfile curProf = gAppCoordinator.getActiveProfile();
+  if (curProf != gLastAppliedProfile) {
+    gLastAppliedProfile = curProf;
+    if (curProf == OperatingProfile::MOBILE) {
+      gBleManager.setEnabled(true);
+    } else if (gBleManager.getState() != BleLifecycleState::BLE_DISABLED) {
+      gBleManager.shutdown();
+    }
+  }
+
   gWebServerManager.tick(&mcDiag);
   gBleManager.tick();
+  const bool bleActiveNow =
+      (gBleManager.getState() != BleLifecycleState::BLE_DISABLED);
+  if (bleActiveNow != gLastBleCoexActive) {
+    gLastBleCoexActive = bleActiveNow;
+    gWiFiManager.configureCoexistencePowerSave(bleActiveNow);
+  }
+
+  // Emit lightweight, secret-free Wi-Fi diagnostics on state/disconnect changes
+  // and periodically every 30 s on Core 0 NetworkTask (never blocks Core 1).
+  const hal::TimeMs netNowMs = gClock.millis();
+  {
+    const NetworkTelemetrySnapshot nt = gWiFiManager.getTelemetrySnapshot();
+    const bool stateChanged =
+        !gWifiDiagBaselineSet || (nt.networkState != gLastDiagNetState) ||
+        (nt.staState != gLastDiagStaState) || (nt.apState != gLastDiagApState) ||
+        (nt.unexpectedDisconnectCount != gLastDiagUnexpDisc) ||
+        (nt.intentionalDisconnectCount != gLastDiagIntentDisc);
+    const bool periodicDue = (netNowMs - gLastWifiDiagMs) >= 30000UL;
+    if (stateChanged || periodicDue) {
+      gWifiDiagBaselineSet = true;
+      gLastDiagNetState = nt.networkState;
+      gLastDiagStaState = nt.staState;
+      gLastDiagApState = nt.apState;
+      gLastDiagUnexpDisc = nt.unexpectedDisconnectCount;
+      gLastDiagIntentDisc = nt.intentionalDisconnectCount;
+      gLastWifiDiagMs = netNowMs;
+      emitWifiDiagnostics(stateChanged ? "CHANGE" : "PERIODIC", netNowMs);
+    }
+  }
 
   // Emit one-shot post-boot FreeRTOS task stack high-water marks once tasks
   // have executed (~3 s after boot), plus periodic [BENCH] runtime metrics in
   // hardware-test builds (zero secrets, Core 0 only).
-  const hal::TimeMs netNowMs = gClock.millis();
   if (!gPostBootTaskHwmLogged && netNowMs >= 3000UL) {
     gPostBootTaskHwmLogged = true;
     emitTaskStackDiagnostics("TASKS_3S", mcDiag);
@@ -1007,6 +1149,12 @@ void setup() {
   gPumpRelay.initSafeOff();
   gPumpRelay.forceOff();
   gAppCoordinator.markStageCompleted(InitStage::RELAY_SAFE_OFF);
+
+  // Reclaim unused Classic Bluetooth controller DRAM (~36 KiB) permanently at
+  // boot. TankView 2.0 only uses BLE (NimBLE) when MOBILE/GLCD BLE is enabled;
+  // Classic BT is never used, so releasing it early preserves ~36 KiB of
+  // internal SRAM for LOCAL_WEB Wi-Fi/HTTP/WS while keeping on-demand BLE intact.
+  esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
 
   Serial.begin(app_config::SERIAL_BAUD_RATE);
   Serial.println();
@@ -1125,7 +1273,13 @@ void setup() {
 
   gResourceManager.init();
   gMaintenanceEngine.init();
-  gBleManager.init(true /* startAdv */);
+  // Enforce OperatingProfile memory budget on 0 B PSRAM ESP32:
+  // Only boot NimBLE (~45 KiB internal SRAM) in MOBILE profile; LOCAL_WEB reserves
+  // internal SRAM for Wi-Fi + CaptivePortal + Embedded WebServer + HTTP/WS sockets.
+  // Users can still enable BLE on demand via GLCD Bluetooth menu or MOBILE profile.
+  if (gAppCoordinator.getActiveProfile() == OperatingProfile::MOBILE) {
+    gBleManager.init(true /* startAdv */);
+  }
   gAppCoordinator.markStageCompleted(InitStage::HARDWARE_HAL);
   gAppCoordinator.markStageCompleted(InitStage::STORAGE_AND_SAFETY_META);
   gAppCoordinator.markStageCompleted(InitStage::SAFETY_AND_FAULT_MANAGER);
@@ -1153,6 +1307,10 @@ void setup() {
     // Core 1; unsubscribe idle loopTask so TWDT supervises ControlSafetyTask.
     esp_task_wdt_delete(nullptr);
   }
+
+  // Refresh ResourceManager AFTER all FreeRTOS tasks & optional comms are created
+  // so the startup summary reports true post-boot internal heap (not pre-task heap).
+  gResourceManager.tick(0UL, 0UL, true /* force */);
 
   // Evaluate initial readiness before printing the structured startup summary.
   {

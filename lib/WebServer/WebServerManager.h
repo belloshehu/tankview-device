@@ -75,6 +75,7 @@ private:
     uint16_t                                 port_;
     bool                                     initFailed_;
     bool                                     mdnsHttpAdvertised_;
+    uint8_t                                  startRetryCooldownTicks_;
     uint32_t                                 startCount_;
     uint32_t                                 stopCount_;
 };

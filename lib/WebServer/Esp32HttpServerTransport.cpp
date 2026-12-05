@@ -1,5 +1,10 @@
 #include "Esp32HttpServerTransport.h"
 
+#ifdef ARDUINO
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,7 +22,7 @@ namespace webserver {
 namespace {
 constexpr size_t kReqBodyBufCap  = app_config::HTTP_MAX_REQUEST_BODY_BYTES + 1U;
 constexpr size_t kRespBodyBufCap = app_config::HTTP_MAX_RESPONSE_BYTES;
-constexpr size_t kStaticChunkCap = 512U;
+constexpr size_t kStaticChunkCap = 2048U;
 constexpr size_t kTlsPemBufCap   = 2048U;
 }  // namespace
 
@@ -34,6 +39,8 @@ Esp32HttpServerTransport::Esp32HttpServerTransport()
       reqBodyBuf_(nullptr),
       respBodyBuf_(nullptr),
       staticChunkBuf_(nullptr),
+      apiReqScratch_(nullptr),
+      apiRespScratch_(nullptr),
       tlsCertPem_(nullptr),
       tlsKeyPem_(nullptr),
       server_(nullptr)
@@ -123,13 +130,15 @@ void Esp32HttpServerTransport::extractIdentity(httpd_req_t* req, uint32_t seq,
 
 esp_err_t Esp32HttpServerTransport::handleApiRequest(httpd_req_t* req) {
     auto* self = static_cast<Esp32HttpServerTransport*>(req->user_ctx);
-    if (self == nullptr || self->handlers_.apiRouter == nullptr) {
+    if (self == nullptr || self->handlers_.apiRouter == nullptr || self->apiReqScratch_ == nullptr ||
+        self->apiRespScratch_ == nullptr) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "API router unavailable");
         return ESP_OK;
     }
 
     ++self->httpRequests_;
-    api::ApiRequest apiReq{};
+    api::ApiRequest& apiReq = *self->apiReqScratch_;
+    memset(&apiReq, 0, sizeof(apiReq));
     apiReq.method = mapMethod(req->method);
     strncpy(apiReq.uri, req->uri, sizeof(apiReq.uri) - 1U);
 
@@ -169,7 +178,8 @@ esp_err_t Esp32HttpServerTransport::handleApiRequest(httpd_req_t* req) {
         apiReq.bodyLen           = total;
     }
 
-    api::ApiResponse apiResp{};
+    api::ApiResponse& apiResp = *self->apiRespScratch_;
+    memset(&apiResp, 0, sizeof(apiResp));
     apiResp.httpStatus  = 500U;
     apiResp.contentType = "application/json; charset=utf-8";
     apiResp.bodyBuf     = self->respBodyBuf_;
@@ -177,6 +187,10 @@ esp_err_t Esp32HttpServerTransport::handleApiRequest(httpd_req_t* req) {
     apiResp.bodyLen     = 0U;
 
     self->handlers_.apiRouter->handleRequest(apiReq, apiResp);
+    if (apiResp.httpStatus == 503U) {
+        printf("[HTTP] 503 path=%s tls=%s\n", apiReq.path,
+               self->tlsActive_ ? "HTTPS" : "HTTP_ONLY");
+    }
 
     httpd_resp_set_status(req, mapStatusLine(apiResp.httpStatus));
     httpd_resp_set_type(req, apiResp.contentType);
@@ -196,6 +210,7 @@ esp_err_t Esp32HttpServerTransport::handleApiRequest(httpd_req_t* req) {
         httpd_resp_set_hdr(req, "Retry-After", ra);
     }
     httpd_resp_send(req, apiResp.bodyBuf, static_cast<ssize_t>(apiResp.bodyLen));
+    auth::CryptoRng::secureZero(&apiReq.identity, sizeof(apiReq.identity));
     return ESP_OK;
 }
 
@@ -222,6 +237,8 @@ esp_err_t Esp32HttpServerTransport::handleStaticRequest(httpd_req_t* req) {
         return ESP_OK;
     }
     if (desc.status != staticfiles::StaticResolveStatus::STATIC_OK) {
+        printf("[HTTP] static_miss uri=%s status=%u gzipOk=%s\n", req->uri,
+               static_cast<unsigned>(desc.status), gzipOk ? "Y" : "N");
         httpd_resp_set_status(req, "404 Not Found");
         httpd_resp_set_type(req, "application/json");
         httpd_resp_sendstr(req, "{\"success\":false,\"error\":{\"code\":\"NOT_FOUND\"}}");
@@ -244,19 +261,35 @@ esp_err_t Esp32HttpServerTransport::handleStaticRequest(httpd_req_t* req) {
         httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
     }
 
-    size_t offset = 0U;
-    while (offset < desc.fileSize) {
-        size_t chunkRead = 0U;
-        if (!self->handlers_.staticServer->readChunk(desc, offset, self->staticChunkBuf_,
-                                                     kStaticChunkCap, chunkRead) ||
-            chunkRead == 0U) {
-            break;
+    struct StaticStreamCtx {
+        httpd_req_t* req;
+        bool         sendFailed;
+        uint32_t     chunksSent;
+    };
+    StaticStreamCtx streamCtx{req, false, 0UL};
+    auto sendChunkCb = [](const uint8_t* data, size_t len, void* ctx) -> bool {
+        auto* st = static_cast<StaticStreamCtx*>(ctx);
+        if (httpd_resp_send_chunk(st->req, reinterpret_cast<const char*>(data),
+                                  static_cast<ssize_t>(len)) != ESP_OK) {
+            st->sendFailed = true;
+            return false;
         }
-        httpd_resp_send_chunk(req, reinterpret_cast<const char*>(self->staticChunkBuf_),
-                              static_cast<ssize_t>(chunkRead));
-        offset += chunkRead;
+        ++st->chunksSent;
+        // Cooperatively yield on Core 0 so IDLE0 resets TWDT and Wi-Fi/lwIP stay responsive.
+        if ((st->chunksSent & 3U) == 0U) {
+            vTaskDelay(1);
+        }
+        return true;
+    };
+
+    const bool streamOk = self->handlers_.staticServer->streamFile(
+        desc, self->staticChunkBuf_, kStaticChunkCap, sendChunkCb, &streamCtx);
+    if (streamCtx.sendFailed || !streamOk) {
+        return ESP_FAIL;
     }
-    httpd_resp_send_chunk(req, nullptr, 0);
+    if (httpd_resp_send_chunk(req, nullptr, 0) != ESP_OK) {
+        return ESP_FAIL;
+    }
     return ESP_OK;
 }
 
@@ -296,9 +329,9 @@ esp_err_t Esp32HttpServerTransport::handleWsRequest(httpd_req_t* req) {
         return ESP_OK;
     }
 
-    uint8_t msgBuf[app_config::WS_MAX_MESSAGE_BYTES + 1U];
-    pkt.payload = msgBuf;
-    if (pkt.len > 0U && httpd_ws_recv_frame(req, &pkt, pkt.len) == ESP_OK) {
+    uint8_t* msgBuf = reinterpret_cast<uint8_t*>(self->reqBodyBuf_);
+    pkt.payload     = msgBuf;
+    if (pkt.len > 0U && msgBuf != nullptr && httpd_ws_recv_frame(req, &pkt, pkt.len) == ESP_OK) {
         msgBuf[pkt.len] = '\0';
         if (pkt.type == HTTPD_WS_TYPE_TEXT) {
             self->handlers_.wsManager->handleIncomingText(
@@ -329,7 +362,15 @@ bool Esp32HttpServerTransport::start(uint16_t port, const HttpTransportHandlers&
     if (staticChunkBuf_ == nullptr) {
         staticChunkBuf_ = static_cast<uint8_t*>(calloc(1U, kStaticChunkCap));
     }
-    if (reqBodyBuf_ == nullptr || respBodyBuf_ == nullptr || staticChunkBuf_ == nullptr) {
+    if (apiReqScratch_ == nullptr) {
+        apiReqScratch_ = static_cast<api::ApiRequest*>(calloc(1U, sizeof(api::ApiRequest)));
+    }
+    if (apiRespScratch_ == nullptr) {
+        apiRespScratch_ = static_cast<api::ApiResponse*>(calloc(1U, sizeof(api::ApiResponse)));
+    }
+    if (reqBodyBuf_ == nullptr || respBodyBuf_ == nullptr || staticChunkBuf_ == nullptr ||
+        apiReqScratch_ == nullptr || apiRespScratch_ == nullptr) {
+        printf("[HTTP] start failed: scratch_oom\n");
         stop();
         return false;
     }
@@ -412,9 +453,12 @@ bool Esp32HttpServerTransport::start(uint16_t port, const HttpTransportHandlers&
         cfg.lru_purge_enable = true;
         cfg.uri_match_fn     = httpd_uri_match_wildcard;
 
-        if (httpd_start(&server_, &cfg) != ESP_OK) {
+        const esp_err_t rc = httpd_start(&server_, &cfg);
+        if (rc != ESP_OK) {
+            printf("[HTTP] httpd_start failed port=%u err=%d\n",
+                   static_cast<unsigned>(port), static_cast<int>(rc));
             server_  = nullptr;
-            running_ = false;
+            stop();
             return false;
         }
     }
@@ -451,10 +495,14 @@ bool Esp32HttpServerTransport::start(uint16_t port, const HttpTransportHandlers&
     httpd_register_uri_handler(server_, &staticUri);
 
     running_ = true;
+    printf("[HTTP] started port=%u tls=%s\n",
+           static_cast<unsigned>(tlsActive_ && port == 80U ? 443U : port),
+           tlsActive_ ? "HTTPS" : "HTTP_ONLY");
     return true;
 }
 
 void Esp32HttpServerTransport::stop() {
+    const bool wasRunning = running_ || (server_ != nullptr);
     if (server_ != nullptr) {
 #ifdef CONFIG_ESP_HTTPS_SERVER_ENABLE
         if (tlsActive_) {
@@ -481,6 +529,16 @@ void Esp32HttpServerTransport::stop() {
         free(staticChunkBuf_);
         staticChunkBuf_ = nullptr;
     }
+    if (apiReqScratch_ != nullptr) {
+        auth::CryptoRng::secureZero(apiReqScratch_, sizeof(api::ApiRequest));
+        free(apiReqScratch_);
+        apiReqScratch_ = nullptr;
+    }
+    if (apiRespScratch_ != nullptr) {
+        auth::CryptoRng::secureZero(apiRespScratch_, sizeof(api::ApiResponse));
+        free(apiRespScratch_);
+        apiRespScratch_ = nullptr;
+    }
     if (tlsCertPem_ != nullptr) {
         auth::CryptoRng::secureZero(tlsCertPem_, kTlsPemBufCap);
         free(tlsCertPem_);
@@ -493,6 +551,9 @@ void Esp32HttpServerTransport::stop() {
     }
     tlsActive_ = false;
     running_   = false;
+    if (wasRunning) {
+        printf("[HTTP] stopped\n");
+    }
 }
 
 bool Esp32HttpServerTransport::sendWsTextFrame(int clientFd, const char* payload, size_t len) {
