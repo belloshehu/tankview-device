@@ -84,8 +84,13 @@ bool St7567U8g2Display::init() {
         return false;
     }
 
+    // u8g2_.setPowerSave(0U);
+    // u8g2_.sendF("c", static_cast<uint8_t>(0x20U | (board_config::LCD_REG_RATIO_DEFAULT & 0x07U)));
+    // u8g2_.setContrast(contrast_);
     u8g2_.setPowerSave(0U);
-    u8g2_.sendF("c", static_cast<uint8_t>(0x20U | (board_config::LCD_REG_RATIO_DEFAULT & 0x07U)));
+
+    // Retain the U8g2 default regulator ratio.
+    contrast_ = 200U;
     u8g2_.setContrast(contrast_);
     u8g2_.setFontMode(1U);
     u8g2_.setDrawColor(1U);
