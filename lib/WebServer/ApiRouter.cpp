@@ -358,14 +358,14 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
     }
 
     // ------------------------------------------------------------------------
-    // Section 10: Sensor Endpoints
+    // Section 10: Sensor Endpoints (read-only monitoring is PUBLIC)
     // ------------------------------------------------------------------------
     if (strcmp(sub, "/sensors") == 0) {
         if (req.method != HttpMethod::HTTP_M_GET) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED, false,
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             handleGetSensors(req, resp);
         }
@@ -376,7 +376,7 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED, false,
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             handleGetSensorsStatus(req, resp);
         }
@@ -384,7 +384,7 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
     }
     if (strcmp(sub, "/sensors/selection") == 0) {
         if (req.method == HttpMethod::HTTP_M_GET) {
-            if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED,
+            if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC,
                                   false, ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
                 handleGetSensorsSelection(req, resp);
             }
@@ -402,14 +402,14 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
     }
 
     // ------------------------------------------------------------------------
-    // Section 11: Pump Endpoints
+    // Section 11: Pump Endpoints (status/config GET is PUBLIC; control stays authenticated)
     // ------------------------------------------------------------------------
     if (strcmp(sub, "/pump/status") == 0) {
         if (req.method != HttpMethod::HTTP_M_GET) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED, false,
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             handleGetPumpStatus(req, resp);
         }
@@ -417,7 +417,7 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
     }
     if (strcmp(sub, "/pump/config") == 0) {
         if (req.method == HttpMethod::HTTP_M_GET) {
-            if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED,
+            if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC,
                                   false, ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
                 handleGetPumpConfig(req, resp);
             }
@@ -487,7 +487,7 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
     // ------------------------------------------------------------------------
     if (strcmp(sub, "/config") == 0) {
         if (req.method == HttpMethod::HTTP_M_GET) {
-            if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED,
+            if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC,
                                   false, ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
                 handleGetConfig(req, resp);
             }
@@ -516,7 +516,7 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
     }
     if (strcmp(sub, "/energy/config") == 0) {
         if (req.method == HttpMethod::HTTP_M_GET) {
-            if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED,
+            if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC,
                                   false, ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
                 handleGetEnergyConfig(req, resp);
             }
@@ -534,14 +534,14 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
     }
 
     // ------------------------------------------------------------------------
-    // Section 15: Calibration Endpoints
+    // Section 15: Calibration Endpoints (read-only summaries PUBLIC; mutations ADMIN)
     // ------------------------------------------------------------------------
     if (strcmp(sub, "/calibration") == 0) {
         if (req.method != HttpMethod::HTTP_M_GET) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED, false,
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             handleGetCalibrationAll(req, resp);
         }
@@ -552,7 +552,7 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED, false,
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             handleGetCalibrationPreview(req, resp);
         }
@@ -607,7 +607,7 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED, false,
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             handleGetCalibrationSensor(req, resp, sub + 13U);
         }
@@ -615,14 +615,14 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
     }
 
     // ------------------------------------------------------------------------
-    // Sections 16-17: Safety & Fault Management Endpoints
+    // Sections 16-17: Safety & Fault Management Endpoints (read-only PUBLIC; ack/reset protected)
     // ------------------------------------------------------------------------
     if (strcmp(sub, "/safety/status") == 0) {
         if (req.method != HttpMethod::HTTP_M_GET) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED, false,
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             handleGetSafetyStatus(req, resp);
         }
@@ -633,7 +633,7 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED, false,
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             handleGetSafetyCapabilities(req, resp);
         }
@@ -644,7 +644,7 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED, false,
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             handleGetFaults(req, resp);
         }
@@ -677,7 +677,7 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED, false,
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             char* endPtr          = nullptr;
             const unsigned long f = strtoul(sub + 8U, &endPtr, 10);
@@ -716,7 +716,7 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
                                           "Unknown history collection", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED, false,
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
                               ratelimit::RateLimitCategory::RL_HISTORY_QUERY, auth)) {
             handleGetHistory(req, resp, hType);
         }
@@ -729,7 +729,7 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED, false,
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             const char* cat = (strlen(sub) > 11U) ? (sub + 12U) : "all";
             handleGetStatistics(req, resp, cat);
@@ -743,7 +743,7 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED, false,
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
                               ratelimit::RateLimitCategory::RL_HISTORY_QUERY, auth)) {
             handleGetAnalyticsSummary(req, resp);
         }
@@ -795,7 +795,7 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED, false,
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             const char* sp = (strlen(sub) > 12U) ? (sub + 13U) : "summary";
             handleGetPredictions(req, resp, sp);
@@ -904,7 +904,7 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED, false,
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             handleGetSystemTime(req, resp);
         }

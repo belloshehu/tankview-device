@@ -107,6 +107,9 @@ public:
 
     // Explicit WebSocket topic permission registry (all 16 topics)
     static Permission lookupWsTopicPermission(ws::WsTopic topic);
+
+    // True for non-sensitive read-only monitoring topics permitted on unauthenticated /ws/v1 viewers
+    static bool isPublicWsTopic(ws::WsTopic topic);
 };
 
 }  // namespace auth

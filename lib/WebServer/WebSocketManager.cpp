@@ -56,28 +56,24 @@ uint16_t WebSocketManager::handleConnect(int clientFd, const security::RequestId
         return 429U;
     }
 
-    if (authManager_ != nullptr &&
-        !authManager_->getTransportSecurity().areAuthenticatedEndpointsPermitted()) {
-        ++rejectedAuth_;
-        authManager_->getAuditService().recordEvent(
-            auth::SecurityAuditEventType::AUDIT_UNAUTHORIZED_WS, 0UL, "ws", false,
-            "tls_required");
-        return 503U;
-    }
-
-    const security::AuthContext ctx = security_.authenticateRequest(id);
-    const security::AuthDecision dec = security_.authorize(
-        ctx, security::EndpointAccessLevel::ACCESS_AUTHENTICATED, false, "/ws/v1", id.origin);
-    if (!dec.allowed) {
+    if (!security_.isOriginAllowed(id.origin, security::EndpointAccessLevel::ACCESS_PUBLIC)) {
         ++rejectedAuth_;
         security_.logSecurityEvent(security::SecurityEventType::SEC_EVT_WS_AUTH_DENIED, id.clientIp,
-                                   "/ws/v1", dec.reason);
+                                   "/ws/v1", "origin_rejected");
         if (authManager_ != nullptr) {
             authManager_->getAuditService().recordEvent(
-                auth::SecurityAuditEventType::AUDIT_UNAUTHORIZED_WS, ctx.userId, "ws", false,
-                dec.reason);
+                auth::SecurityAuditEventType::AUDIT_UNAUTHORIZED_WS, 0UL, "ws", false,
+                "origin_rejected");
         }
-        return dec.httpStatus;
+        return 403U;
+    }
+
+    // Authenticate session when TLS permits authenticated sessions; otherwise connect strictly
+    // as an unauthenticated read-only public monitoring viewer (ROLE_NONE, public topics only).
+    security::AuthContext ctx = security::AuthContext::unauthenticated(id.clientIp, id.requestId);
+    if (authManager_ == nullptr ||
+        authManager_->getTransportSecurity().areAuthenticatedEndpointsPermitted()) {
+        ctx = security_.authenticateRequest(id);
     }
 
     // Re-use slot if fd already registered, otherwise allocate free slot
@@ -288,7 +284,9 @@ void WebSocketManager::handleIncomingText(int clientFd, const char* payload, siz
             }
             if (isSub) {
                 bool allowed = false;
-                if (authManager_ != nullptr && !c->auth.isMockAuth) {
+                if (!c->auth.authenticated) {
+                    allowed = auth::AuthorizationManager::isPublicWsTopic(t);
+                } else if (authManager_ != nullptr && !c->auth.isMockAuth) {
                     const auth::UserRole ur =
                         auth::AuthenticationManager::mapSecurityRoleToUserRole(c->auth.role);
                     const auth::Permission perm =
@@ -459,9 +457,10 @@ void WebSocketManager::tick(const telemetry::AggregatedTelemetrySnapshot& snap) 
         if (!clients_[i].inUse) {
             continue;
         }
-        // Phase 10: revalidate active session on every tick WITHOUT extending idle timeout!
-        // Immediately disconnects client if session expired, was revoked, or role/credRev changed!
-        if (authManager_ != nullptr && !clients_[i].auth.isMockAuth) {
+        // Phase 10: revalidate active authenticated session on every tick WITHOUT extending idle
+        // timeout! Public read-only viewers (authenticated == false) have no session to revalidate.
+        if (authManager_ != nullptr && clients_[i].auth.authenticated &&
+            !clients_[i].auth.isMockAuth) {
             const auth::SessionValidationResult vr =
                 authManager_->revalidateSessionId(clients_[i].auth.sessionId, false);
             const security::AuthRole liveRole =

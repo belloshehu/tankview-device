@@ -76,8 +76,11 @@ bool ApiRouter::dispatchDiagnosticsAndMaintenanceRoutes(const char* sub, const A
                         req.method == HttpMethod::HTTP_M_PUT ||
                         req.method == HttpMethod::HTTP_M_PATCH);
 
+    const security::EndpointAccessLevel accessLevel =
+        isMut ? security::EndpointAccessLevel::ACCESS_AUTHENTICATED
+              : security::EndpointAccessLevel::ACCESS_PUBLIC;
     if (!ensureAuthAndRate(
-            req, resp, security::EndpointAccessLevel::ACCESS_AUTHENTICATED, isMut,
+            req, resp, accessLevel, isMut,
             isMut ? ratelimit::RateLimitCategory::RL_CONFIG_MUTATION
                   : ratelimit::RateLimitCategory::RL_HTTP_GENERAL,
             auth)) {

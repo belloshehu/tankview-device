@@ -92,27 +92,27 @@ RoutePermissionEntry AuthorizationManager::lookupRestEndpoint(api::HttpMethod me
         return {false, isMut, Permission::PERM_USER_MANAGE};
     }
 
-    // Sensors
+    // Sensors (read-only monitoring is PUBLIC; sensor configuration requires ADMIN)
     if (strcmp(sub, "/sensors") == 0 || strcmp(sub, "/sensors/status") == 0 ||
         (strcmp(sub, "/sensors/selection") == 0 && !isMut)) {
-        return {false, false, Permission::PERM_SENSOR_READ};
+        return {true, false, Permission::PERM_SENSOR_READ};
     }
     if (strcmp(sub, "/sensors/selection") == 0 && isMut) {
         return {false, true, Permission::PERM_SENSOR_CONFIGURE};
     }
 
-    // Calibration
+    // Calibration (read-only summaries PUBLIC; calibration sessions require SERVICE_TECH/ADMIN)
     if (strcmp(sub, "/calibration") == 0 ||
         (strncmp(sub, "/calibration/", 13U) == 0 && !isMut)) {
-        return {false, false, Permission::PERM_SENSOR_READ};
+        return {true, false, Permission::PERM_SENSOR_READ};
     }
     if (strncmp(sub, "/calibration/", 13U) == 0 && isMut) {
         return {false, true, Permission::PERM_SENSOR_CALIBRATE};
     }
 
-    // Pump & Commands
+    // Pump & Commands (read-only status/config PUBLIC; start/stop/mode/config mutations protected)
     if (strcmp(sub, "/pump/status") == 0 || (strcmp(sub, "/pump/config") == 0 && !isMut)) {
-        return {false, false, Permission::PERM_PUMP_READ};
+        return {true, false, Permission::PERM_PUMP_READ};
     }
     if (strcmp(sub, "/pump/start") == 0) {
         return {false, true, Permission::PERM_PUMP_START};
@@ -135,26 +135,26 @@ RoutePermissionEntry AuthorizationManager::lookupRestEndpoint(api::HttpMethod me
         return {false, false, Permission::PERM_SECURITY_CONFIGURE};
     }
     if (strcmp(sub, "/config") == 0) {
-        return {false, isMut,
+        return {!isMut, isMut,
                 isMut ? Permission::PERM_PUMP_CONFIGURE : Permission::PERM_DEVICE_READ};
     }
 
     // Phase 13 Energy Config, Bounded Analytics Summary & Historical Export
     if (strcmp(sub, "/energy/config") == 0) {
-        return {false, isMut,
+        return {!isMut, isMut,
                 isMut ? Permission::PERM_PUMP_CONFIGURE : Permission::PERM_STATISTICS_READ};
     }
     if (strcmp(sub, "/analytics/summary") == 0 && !isMut) {
-        return {false, false, Permission::PERM_STATISTICS_READ};
+        return {true, false, Permission::PERM_STATISTICS_READ};
     }
     if (strncmp(sub, "/export/", 8U) == 0 && !isMut) {
         return {false, false, Permission::PERM_HISTORY_READ};
     }
 
-    // Safety & Faults
+    // Safety & Faults (read-only status/faults PUBLIC; ack/reset protected)
     if (strcmp(sub, "/safety/status") == 0 || strcmp(sub, "/safety/capabilities") == 0 ||
         strcmp(sub, "/faults") == 0 || (strncmp(sub, "/faults/", 8U) == 0 && !isMut)) {
-        return {false, false, Permission::PERM_SAFETY_READ};
+        return {true, false, Permission::PERM_SAFETY_READ};
     }
     if (strcmp(sub, "/faults/acknowledge") == 0) {
         return {false, true, Permission::PERM_FAULT_ACKNOWLEDGE};
@@ -163,18 +163,18 @@ RoutePermissionEntry AuthorizationManager::lookupRestEndpoint(api::HttpMethod me
         return {false, true, Permission::PERM_FAULT_RESET_REQUEST};
     }
 
-    // History, Statistics & Predictions
+    // History, Statistics & Predictions (read-only PUBLIC; reset protected)
     if (strncmp(sub, "/history/", 9U) == 0) {
-        return {false, false, Permission::PERM_HISTORY_READ};
+        return {true, false, Permission::PERM_HISTORY_READ};
     }
     if (strcmp(sub, "/statistics") == 0 || strncmp(sub, "/statistics/", 12U) == 0) {
-        return {false, false, Permission::PERM_STATISTICS_READ};
+        return {true, false, Permission::PERM_STATISTICS_READ};
     }
     if (strcmp(sub, "/predictions/reset") == 0) {
         return {false, true, Permission::PERM_PREDICTION_RESET};
     }
     if (strcmp(sub, "/predictions") == 0 || strncmp(sub, "/predictions/", 13U) == 0) {
-        return {false, false, Permission::PERM_PREDICTION_READ};
+        return {true, false, Permission::PERM_PREDICTION_READ};
     }
 
     // Network
@@ -183,19 +183,22 @@ RoutePermissionEntry AuthorizationManager::lookupRestEndpoint(api::HttpMethod me
                 isMut ? Permission::PERM_NETWORK_CONFIGURE : Permission::PERM_NETWORK_READ};
     }
 
-    // Phase 16: Predictive Maintenance & Advanced Fault Diagnostics
+    // Phase 16: Predictive Maintenance & Advanced Fault Diagnostics (GET PUBLIC; mutations protected)
     if (strncmp(sub, "/diagnostics/findings/", 22U) == 0 && isMut) {
         return {false, true, Permission::PERM_FAULT_ACKNOWLEDGE};
     }
     if (strncmp(sub, "/diagnostics/", 13U) == 0 && !isMut) {
-        return {false, false, Permission::PERM_PREDICTION_READ};
+        return {true, false, Permission::PERM_PREDICTION_READ};
     }
     if (strncmp(sub, "/maintenance/", 13U) == 0) {
-        return {false, isMut,
+        return {!isMut, isMut,
                 isMut ? Permission::PERM_FAULT_ACKNOWLEDGE : Permission::PERM_PREDICTION_READ};
     }
 
     // System diagnostics, Operating Profile & Security Audit
+    if (strcmp(sub, "/system/time") == 0 && !isMut) {
+        return {true, false, Permission::PERM_DEVICE_READ};
+    }
     if (strcmp(sub, "/system/profile") == 0) {
         return {false, isMut,
                 isMut ? Permission::PERM_SECURITY_CONFIGURE : Permission::PERM_SYSTEM_DIAGNOSTICS};
@@ -243,6 +246,35 @@ Permission AuthorizationManager::lookupWsTopicPermission(ws::WsTopic topic) {
             return Permission::PERM_SECURITY_CONFIGURE;
         default:
             return Permission::PERM_SECURITY_CONFIGURE;
+    }
+}
+
+bool AuthorizationManager::isPublicWsTopic(ws::WsTopic topic) {
+    switch (topic) {
+        case ws::WsTopic::TOPIC_DEVICE_STATUS:
+        case ws::WsTopic::TOPIC_SENSOR_MEASUREMENT:
+        case ws::WsTopic::TOPIC_SENSOR_HEALTH:
+        case ws::WsTopic::TOPIC_SENSOR_SELECTION:
+        case ws::WsTopic::TOPIC_PUMP_STATUS:
+        case ws::WsTopic::TOPIC_PUMP_SESSION:
+        case ws::WsTopic::TOPIC_SAFETY_STATUS:
+        case ws::WsTopic::TOPIC_FAULT_ACTIVE:
+        case ws::WsTopic::TOPIC_FAULT_EVENT:
+        case ws::WsTopic::TOPIC_PREDICTION_STATUS:
+        case ws::WsTopic::TOPIC_PREDICTION_ESTIMATE:
+        case ws::WsTopic::TOPIC_DIAGNOSTICS_STATUS:
+        case ws::WsTopic::TOPIC_DIAGNOSTICS_FINDING:
+        case ws::WsTopic::TOPIC_DIAGNOSTICS_PERFORMANCE:
+        case ws::WsTopic::TOPIC_MAINTENANCE_DUE:
+        case ws::WsTopic::TOPIC_MAINTENANCE_UPDATED:
+            return true;
+        case ws::WsTopic::TOPIC_COMMAND_RESULT:
+        case ws::WsTopic::TOPIC_NETWORK_STATUS:
+        case ws::WsTopic::TOPIC_STORAGE_STATUS:
+        case ws::WsTopic::TOPIC_SYSTEM_HEALTH:
+        case ws::WsTopic::TOPIC_CONFIGURATION_CHANGED:
+        default:
+            return false;
     }
 }
 
