@@ -43,3 +43,13 @@
 - **Phase 7 (`PredictionEngine`)**: Predictive estimates remain strictly advisory (`LevelSource::ESTIMATED` with explicit uncertainty) and vetted through `SafetyManager::evaluatePredictiveProposal()` without ever weakening hard interlocks.
 - **Phase 9–10 (`CommandGateway` & `AuthenticationManager`)**: All remote REST/WebSocket commands route exclusively through `CommandGateway` -> `SafetyManager` -> `PumpController`. `CommandGateway::revalidatePendingAuthorizations()` rejects queued remote commands if the originating session expired or was revoked before Core 1 execution, while local physical E-stop remains 100% unauthenticated and lock-free. No RBAC role—including `ADMINISTRATOR`—may ever weaken or bypass `SafetyManager` interlocks or the production physical relay OFF lock (`GPIO25`).
 - **Phase 18 (Physical Bench Validation)**: Required before setting `productionPhysicalRelayAllowed = true` or unlocking `Esp32Relay` (`GPIO25`) on live hardware.
+
+
+---
+
+## Phase 17 Pump Safety During OTA Updates, Rollback & Recovery (2026-12-05)
+
+- **Pre-OTA Safety Gate (`UpdateSafetyPolicy`)**: Before opening the inactive OTA partition, `SafetyManager::setMaintenanceInhibit(true)` and `PumpController::enterMaintenanceInhibit("firmware_update")` cancel all pending starts, stop any running pump cleanly (without generating a false E-stop lockout), confirm relay OFF, and reject updates if safe maintenance state cannot be established. Physical deactivation is never claimed as verified without physical feedback hardware.
+- **Post-Reboot Safety & Lockout Persistence**: `GPIO25` initializes fail-safe OFF at Stage 1 of `setup()`; runtime `SafetyManager` lockout transitions are continuously persisted to `tv_saf/saf_meta_v1` in `networkTaskStep()` so active lockouts survive OTA updates, rollbacks, and factory resets. The pump is never energized during `BootValidationManager` self-tests.
+- **Restricted Recovery Mode**: `FirmwareRecoveryManager` hard-inhibits pump starts (`setMaintenanceInhibit(true)`), disables optional workloads, and requires physical confirmation to exit (never auto-starting the pump).
+- **GLCD Critical Safety Preemption**: `MenuManager::isCriticalAlertTakingPriority()` now preempts `FIRMWARE_STATUS`, `RECOVERY_MODE`, `PROVISIONING_ACTIVE`, `SECURITY_STATUS`, and `PHYSICAL_AUTH_PROMPT` so critical safety alerts always override ordinary update screens.

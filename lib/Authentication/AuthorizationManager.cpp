@@ -29,7 +29,9 @@ uint32_t AuthorizationManager::getPermissionMask(UserRole role) {
         kOperatorMask | kServiceTechMask | bitOf(Permission::PERM_SENSOR_CONFIGURE) |
         bitOf(Permission::PERM_PUMP_CONFIGURE) | bitOf(Permission::PERM_PREDICTION_RESET) |
         bitOf(Permission::PERM_NETWORK_CONFIGURE) | bitOf(Permission::PERM_USER_MANAGE) |
-        bitOf(Permission::PERM_SECURITY_CONFIGURE) | bitOf(Permission::PERM_SECURITY_AUDIT_READ);
+        bitOf(Permission::PERM_SECURITY_CONFIGURE) | bitOf(Permission::PERM_SECURITY_AUDIT_READ) |
+        bitOf(Permission::PERM_FIRMWARE_UPDATE) | bitOf(Permission::PERM_FACTORY_RESET) |
+        bitOf(Permission::PERM_RECOVERY_MANAGE);
 
     switch (role) {
         case UserRole::UROLE_VIEWER:
@@ -193,6 +195,27 @@ RoutePermissionEntry AuthorizationManager::lookupRestEndpoint(api::HttpMethod me
     if (strncmp(sub, "/maintenance/", 13U) == 0) {
         return {!isMut, isMut,
                 isMut ? Permission::PERM_FAULT_ACKNOWLEDGE : Permission::PERM_PREDICTION_READ};
+    }
+
+    // Phase 17: Signed OTA Firmware Update, Factory Reset, Recovery & Security Posture (ADMIN/DIAG only)
+    if (strcmp(sub, "/firmware/status") == 0 && !isMut) {
+        return {false, false, Permission::PERM_SYSTEM_DIAGNOSTICS};
+    }
+    if (strncmp(sub, "/firmware/", 10U) == 0 && isMut) {
+        return {false, true, Permission::PERM_FIRMWARE_UPDATE};
+    }
+    if (strcmp(sub, "/system/factory-reset") == 0 && isMut) {
+        return {false, true, Permission::PERM_FACTORY_RESET};
+    }
+    if (strncmp(sub, "/system/recovery", 16U) == 0) {
+        return {false, isMut,
+                isMut ? Permission::PERM_RECOVERY_MANAGE : Permission::PERM_SYSTEM_DIAGNOSTICS};
+    }
+    if (strcmp(sub, "/security/status") == 0 && !isMut) {
+        return {false, false, Permission::PERM_SYSTEM_DIAGNOSTICS};
+    }
+    if (strncmp(sub, "/security/tls", 13U) == 0) {
+        return {false, isMut, Permission::PERM_SECURITY_CONFIGURE};
     }
 
     // System diagnostics, Operating Profile & Security Audit

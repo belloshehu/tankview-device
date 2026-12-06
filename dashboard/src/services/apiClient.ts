@@ -267,6 +267,97 @@ export function isApiClientError(err: unknown): err is ApiClientError {
   return err instanceof ApiClientError;
 }
 
+export interface BinaryUploadOptions {
+  onProgress?: (loaded: number, total: number, percent: number) => void;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+/**
+ * Streams a raw binary firmware image (`application/octet-stream`) to the ESP32
+ * without Base64 overhead or multipart parsing, reporting deterministic upload progress.
+ */
+export async function apiUploadBinary<T>(
+  path: string,
+  payload: Blob | ArrayBuffer,
+  options: BinaryUploadOptions = {},
+): Promise<T> {
+  const token = csrfToken.value;
+  if (__ENABLE_MOCKS__) {
+    const total = payload instanceof Blob ? payload.size : payload.byteLength;
+    options.onProgress?.(total, total, 100);
+    const { mockBackend } = await import('../mocks/mockBackend');
+    const mockResp = await mockBackend.handleRequest(
+      'POST',
+      path,
+      { sizeBytes: total },
+      token ? { 'X-CSRF-Token': token } : {},
+    );
+    return processEnvelope<T>(mockResp.status, mockResp.body, mockResp.headers['retry-after'], false);
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', path, true);
+    xhr.withCredentials = false;
+    xhr.timeout = options.timeoutMs ?? 120000;
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('Accept', 'application/json');
+    if (token) {
+      xhr.setRequestHeader('X-CSRF-Token', token);
+    }
+
+    const onAbort = () => xhr.abort();
+    if (options.signal) {
+      if (options.signal.aborted) {
+        reject(makeNetworkError('TIMEOUT', 'Firmware upload aborted'));
+        return;
+      }
+      options.signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        const pct = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
+        options.onProgress?.(ev.loaded, ev.total, pct);
+      }
+    };
+
+    xhr.onload = () => {
+      options.signal?.removeEventListener('abort', onAbort);
+      let parsed: unknown = null;
+      try {
+        parsed = JSON.parse(xhr.responseText);
+      } catch {
+        reject(makeNetworkError('INVALID_RESPONSE', `Non-JSON response (HTTP ${xhr.status})`));
+        return;
+      }
+      try {
+        resolve(processEnvelope<T>(xhr.status, parsed, xhr.getResponseHeader('retry-after'), false));
+      } catch (err) {
+        reject(err);
+      }
+    };
+
+    xhr.onerror = () => {
+      options.signal?.removeEventListener('abort', onAbort);
+      reject(makeNetworkError('NETWORK_UNAVAILABLE', `Firmware upload network error on ${path}`));
+    };
+
+    xhr.ontimeout = () => {
+      options.signal?.removeEventListener('abort', onAbort);
+      reject(makeNetworkError('TIMEOUT', `Firmware upload timed out on ${path}`));
+    };
+
+    xhr.onabort = () => {
+      options.signal?.removeEventListener('abort', onAbort);
+      reject(makeNetworkError('TIMEOUT', `Firmware upload cancelled on ${path}`));
+    };
+
+    xhr.send(payload);
+  });
+}
+
 export async function apiGetText(path: string, signal?: AbortSignal): Promise<string> {
   if (__ENABLE_MOCKS__) {
     const { mockBackend } = await import('../mocks/mockBackend');

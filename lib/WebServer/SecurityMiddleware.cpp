@@ -80,11 +80,13 @@ AuthContext MockTestAuthProvider::authenticate(const RequestIdentity& id) const 
 SecurityMiddleware::SecurityMiddleware(const IAuthProvider& authProvider, const hal::IClock& clock)
     : authProvider_(authProvider),
       clock_(clock),
+      requireHttpsOrigin_(false),
       eventHead_(0U),
       eventCount_(0U),
       nextEventId_(1UL),
       deniedCount_(0UL) {
     memset(allowedHost_, 0, sizeof(allowedHost_));
+    memset(activeDeviceIp_, 0, sizeof(activeDeviceIp_));
     memset(events_, 0, sizeof(events_));
 }
 
@@ -92,6 +94,13 @@ void SecurityMiddleware::setAllowedOriginHost(const char* host) {
     memset(allowedHost_, 0, sizeof(allowedHost_));
     if (host != nullptr) {
         strncpy(allowedHost_, host, sizeof(allowedHost_) - 1U);
+    }
+}
+
+void SecurityMiddleware::setActiveDeviceIp(const char* ip) {
+    memset(activeDeviceIp_, 0, sizeof(activeDeviceIp_));
+    if (ip != nullptr) {
+        strncpy(activeDeviceIp_, ip, sizeof(activeDeviceIp_) - 1U);
     }
 }
 
@@ -125,31 +134,120 @@ bool SecurityMiddleware::isOriginAllowed(const char* originHeader,
     if (originHeader == nullptr || originHeader[0] == '\0') {
         return true;
     }
-    // Reject obvious wildcards or non-HTTP(S) schemes
     if (strcmp(originHeader, "*") == 0 || strcmp(originHeader, "null") == 0) {
         return false;
     }
     const char* hostStart = nullptr;
-    if (strncmp(originHeader, "http://", 7U) == 0) {
-        hostStart = originHeader + 7U;
-    } else if (strncmp(originHeader, "https://", 8U) == 0) {
+    bool        isHttps   = false;
+    if (strncmp(originHeader, "https://", 8U) == 0) {
         hostStart = originHeader + 8U;
+        isHttps   = true;
+    } else if (strncmp(originHeader, "http://", 7U) == 0) {
+        hostStart = originHeader + 7U;
+        isHttps   = false;
     } else {
         return false;
     }
+    if (requireHttpsOrigin_ && !isHttps && level != EndpointAccessLevel::ACCESS_PUBLIC) {
+        return false;
+    }
 
-    // Allow local device host / local IP / .local mDNS origins only
-    if (allowedHost_[0] != '\0' && strncmp(hostStart, allowedHost_, strlen(allowedHost_)) == 0) {
+    // Strict host extraction (blocks userinfo '@', '\\', whitespace, and prefix spoofing)
+    size_t hostLen = 0U;
+    while (hostStart[hostLen] != '\0' && hostStart[hostLen] != ':' && hostStart[hostLen] != '/') {
+        const unsigned char c = static_cast<unsigned char>(hostStart[hostLen]);
+        if (c == '@' || c == '\\' || c <= 0x20U) {
+            return false;
+        }
+        ++hostLen;
+    }
+    if (hostLen == 0U || hostLen > 63U) {
+        return false;
+    }
+    if (hostStart[hostLen] == ':') {
+        size_t p = hostLen + 1U;
+        size_t d = 0U;
+        while (hostStart[p] != '\0' && hostStart[p] != '/') {
+            if (hostStart[p] < '0' || hostStart[p] > '9' || ++d > 5U) {
+                return false;
+            }
+            ++p;
+        }
+        if (d == 0U) {
+            return false;
+        }
+    }
+
+    auto eqLen = [](const char* a, size_t aLen, const char* b) -> bool {
+        if (b == nullptr) return false;
+        const size_t bLen = strlen(b);
+        if (aLen != bLen) return false;
+        for (size_t i = 0U; i < aLen; ++i) {
+            char ca = a[i];
+            char cb = b[i];
+            if (ca >= 'A' && ca <= 'Z') ca = static_cast<char>(ca + 32);
+            if (cb >= 'A' && cb <= 'Z') cb = static_cast<char>(cb + 32);
+            if (ca != cb) return false;
+        }
+        return true;
+    };
+
+    if (allowedHost_[0] != '\0') {
+        if (eqLen(hostStart, hostLen, allowedHost_)) {
+            return true;
+        }
+        const size_t ahLen = strlen(allowedHost_);
+        if (hostLen == ahLen + 6U && eqLen(hostStart, ahLen, allowedHost_) &&
+            eqLen(hostStart + ahLen, 6U, ".local")) {
+            return true;
+        }
+    }
+    if (activeDeviceIp_[0] != '\0' && eqLen(hostStart, hostLen, activeDeviceIp_)) {
         return true;
     }
-    if (strncmp(hostStart, "192.168.", 8U) == 0 || strncmp(hostStart, "10.", 3U) == 0 ||
-        strncmp(hostStart, "127.0.0.1", 9U) == 0 || strncmp(hostStart, "localhost", 9U) == 0) {
+    if (eqLen(hostStart, hostLen, "localhost") || eqLen(hostStart, hostLen, "127.0.0.1") ||
+        eqLen(hostStart, hostLen, "192.168.4.1")) {
         return true;
     }
-    if (strstr(hostStart, ".local") != nullptr) {
-        return true;
+
+    // Strict private IPv4 literal check (blocks "192.168.evil.com" and "10.evil.com")
+    if (hostLen >= 7U && hostLen <= 15U) {
+        uint16_t oct[4] = {0, 0, 0, 0};
+        size_t oi = 0U, dig = 0U;
+        bool validIp = true;
+        for (size_t i = 0U; i < hostLen; ++i) {
+            if (hostStart[i] == '.') {
+                if (dig == 0U || oi >= 3U) { validIp = false; break; }
+                ++oi; dig = 0U;
+            } else if (hostStart[i] >= '0' && hostStart[i] <= '9') {
+                oct[oi] = static_cast<uint16_t>(oct[oi] * 10U + (hostStart[i] - '0'));
+                if (oct[oi] > 255U || ++dig > 3U) { validIp = false; break; }
+            } else {
+                validIp = false; break;
+            }
+        }
+        if (validIp && oi == 3U && dig > 0U &&
+            ((oct[0] == 192U && oct[1] == 168U) || oct[0] == 10U ||
+             (oct[0] == 172U && oct[1] >= 16U && oct[1] <= 31U))) {
+            return true;
+        }
     }
-    (void)level;
+
+    // Strict single-label ".local" mDNS check (blocks "evil.local.attacker.com")
+    if (hostLen >= 7U && eqLen(hostStart + (hostLen - 6U), 6U, ".local")) {
+        const size_t labelLen = hostLen - 6U;
+        bool ok = (labelLen > 0U && hostStart[0] != '-' && hostStart[labelLen - 1U] != '-');
+        for (size_t i = 0U; ok && i < labelLen; ++i) {
+            const char c = hostStart[i];
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || c == '-')) {
+                ok = false;
+            }
+        }
+        if (ok) {
+            return true;
+        }
+    }
     return false;
 }
 

@@ -1673,6 +1673,107 @@ class TankViewMockBackend {
       return this.ok({ events: this.auditEvents });
     }
 
+    if (upper === 'GET' && cleanPath === '/api/v1/firmware/status') {
+      const authErr = this.requireAuth(upper, headers, 'SYSTEM_DIAGNOSTICS');
+      if (authErr) return authErr;
+      return this.ok({
+        firmwareVersion: '2.0.0-p17',
+        buildId: '202612050000',
+        gitCommit: 'a5e76b0',
+        releaseChannel: 'dev',
+        hardwareRevision: 'V2',
+        securityVersion: 1,
+        configSchemaVersion: 2,
+        storageSchemaVersion: 1,
+        bleProtocolVersion: 1,
+        state: 'IDLE',
+        lastError: 'NONE',
+        dualSlotSupported: true,
+        rollbackSupported: true,
+        signedVerificationEnabled: true,
+        signingKeyConfigured: true,
+        pendingBootVerify: false,
+        recoveryActive: false,
+        recoveryReason: 'NONE',
+        runningSlot: 'app0',
+        targetSlot: 'app1',
+        slotCapacityBytes: 1703936,
+        minSecurityVersionFloor: 1,
+        bytesReceived: 0,
+        totalBytes: 0,
+        progressPercent: 0,
+        cancellable: false,
+        targetVersion: '',
+        lastResultMessage: 'idle',
+      });
+    }
+
+    if (upper === 'POST' && cleanPath === '/api/v1/firmware/begin') {
+      const authErr = this.requireAuth(upper, headers, 'SECURITY_CONFIGURE');
+      if (authErr) return authErr;
+      return this.ok({ state: 'DOWNLOADING', detail: 'ota_session_prepared' });
+    }
+
+    if (upper === 'POST' && cleanPath === '/api/v1/firmware/upload') {
+      const authErr = this.requireAuth(upper, headers, 'SECURITY_CONFIGURE');
+      if (authErr) return authErr;
+      return this.ok({ state: 'READY_TO_REBOOT', detail: 'verified_ready_to_reboot' });
+    }
+
+    if (upper === 'POST' && cleanPath === '/api/v1/firmware/cancel') {
+      const authErr = this.requireAuth(upper, headers, 'SECURITY_CONFIGURE');
+      if (authErr) return authErr;
+      return this.ok({ state: 'IDLE', detail: 'update_cancelled' });
+    }
+
+    if (upper === 'POST' && cleanPath === '/api/v1/firmware/reboot') {
+      const authErr = this.requireAuth(upper, headers, 'SECURITY_CONFIGURE');
+      if (authErr) return authErr;
+      return this.ok({ state: 'REBOOTING', detail: 'reboot_initiated' });
+    }
+
+    if (upper === 'POST' && cleanPath === '/api/v1/firmware/rollback') {
+      const authErr = this.requireAuth(upper, headers, 'SECURITY_CONFIGURE');
+      if (authErr) return authErr;
+      return this.ok({ state: 'ROLLED_BACK', detail: 'rollback_initiated' });
+    }
+
+    if (upper === 'GET' && cleanPath === '/api/v1/security/status') {
+      const authErr = this.requireAuth(upper, headers, 'SYSTEM_DIAGNOSTICS');
+      if (authErr) return authErr;
+      const tMode = this.getTransportMode();
+      return this.ok({
+        transportMode: tMode,
+        tlsActive: tMode === 'TLS_ACTIVE',
+        perDeviceCertProvisioned: tMode === 'TLS_ACTIVE',
+        certFingerprintSha256: 'a'.repeat(64),
+        secureBootEnabled: false,
+        flashEncryptionEnabled: false,
+        nvsEncryptionEnabled: false,
+        maxConcurrentTlsSockets: 2,
+        estimatedHeapPerTlsSocketBytes: 40960,
+        signedOtaVerificationEnabled: true,
+        efuseAntiRollbackEnabled: false,
+        softwareDowngradeProtectionEnabled: true,
+        releaseChannel: 'dev',
+        productionBuild: false,
+      });
+    }
+
+    if (upper === 'POST' && cleanPath === '/api/v1/system/factory-reset') {
+      const authErr = this.requireAuth(upper, headers, 'SECURITY_CONFIGURE');
+      if (authErr) return authErr;
+      const b = (body ?? {}) as { scope?: string };
+      return this.ok({
+        scope: b.scope ?? 'NETWORK_ONLY',
+        safetyLockoutPreserved: true,
+        manufacturingIdentityPreserved: true,
+        floatSwitchRestored: b.scope === 'CONFIG_ONLY' || b.scope === 'FULL_FACTORY_RESET',
+        rebootRecommended: b.scope === 'FULL_FACTORY_RESET',
+        detail: 'scoped_reset_complete',
+      });
+    }
+
     if (upper === 'GET' && cleanPath === '/api/v1/config/backup') {
       const authErr = this.requireAuth(upper, headers, 'SECURITY_CONFIGURE');
       if (authErr) return authErr;

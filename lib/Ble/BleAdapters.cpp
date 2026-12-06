@@ -1,4 +1,5 @@
 #include "BleAdapters.h"
+#include "FirmwareUpdateManager.h"
 #include "PredictiveMaintenanceEngine.h"
 
 #include <stdio.h>
@@ -341,6 +342,49 @@ BleErrorCode BleTelemetryAdapter::encodeMaintenanceSummary(uint16_t reqId, uint1
     w.writeU16(static_cast<uint16_t>(s.recentFillDurationSec));
     w.writeI16(static_cast<int16_t>(s.fillDurationDeviationPct * 10.0f));
     w.writeString(s.glcdShortStatus, 23U);
+    outMsg.bodyLen = static_cast<uint16_t>(w.length());
+    return w.hasOverflow() ? BleErrorCode::ERR_INTERNAL : BleErrorCode::ERR_OK;
+}
+
+BleErrorCode BleTelemetryAdapter::encodeFirmwareStatus(uint16_t reqId, uint16_t seq,
+                                                       BleLogicalMessage& outMsg) const {
+    memset(&outMsg, 0, sizeof(outMsg));
+    outMsg.version = app_config::BLE_PROTOCOL_VERSION;
+    outMsg.msgType = BleMsgType::MSG_OTA_STATUS_RSP;
+    outMsg.reqId   = reqId;
+    outMsg.seq     = seq;
+
+    ByteWriter w(outMsg.body, sizeof(outMsg.body));
+    const char* fwVer =
+        deps_.identity != nullptr ? deps_.identity->getInfo().firmwareVersion : "unknown";
+    w.writeString(fwVer, 23U);
+    if (deps_.firmwareUpdate != nullptr) {
+        const auto st = deps_.firmwareUpdate->getStatus();
+        uint8_t capBits = 0U;
+        if (st.dualSlotSupported) capBits |= 0x01U;
+        if (st.rollbackSupported) capBits |= 0x02U;
+        if (st.signedVerificationEnabled) capBits |= 0x04U;
+        if (st.signingKeyConfigured) capBits |= 0x08U;
+        if (st.pendingBootVerify) capBits |= 0x10U;
+        if (st.recoveryActive) capBits |= 0x20U;
+        w.writeU8(capBits);
+        w.writeU8(static_cast<uint8_t>(st.state));
+        w.writeU8(st.progressPercent);
+        w.writeU8(static_cast<uint8_t>(st.lastError));
+        w.writeU8(static_cast<uint8_t>(st.recoveryReason));
+        w.writeU32(st.slotCapacityBytes);
+        w.writeString(st.runningSlot, 11U);
+        w.writeString(st.lastResultMessage, 48U);
+    } else {
+        w.writeU8(0U);
+        w.writeU8(0U);
+        w.writeU8(0U);
+        w.writeU8(0U);
+        w.writeU8(0U);
+        w.writeU32(0UL);
+        w.writeString("unknown", 11U);
+        w.writeString("ota_unavailable", 48U);
+    }
     outMsg.bodyLen = static_cast<uint16_t>(w.length());
     return w.hasOverflow() ? BleErrorCode::ERR_INTERNAL : BleErrorCode::ERR_OK;
 }

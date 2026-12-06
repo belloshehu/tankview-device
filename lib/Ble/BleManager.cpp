@@ -61,6 +61,9 @@ void BleManager::updateCapabilityFlags() {
 #if ENABLE_WEB_SERVER
     capabilityFlags_ |= BLE_CAP_LOCAL_WEB;
 #endif
+#if ENABLE_OTA
+    capabilityFlags_ |= BLE_CAP_SIGNED_OTA | BLE_CAP_OTA_ROLLBACK;
+#endif
 }
 
 bool BleManager::init(bool startAdv) {
@@ -806,6 +809,23 @@ void BleManager::handleLogicalMessage(uint16_t connHandle, BleChannel channel,
             }
             BleLogicalMessage rsp{};
             provAdapter_.handleWifiProvisionCancel(msg, nextSeq_++, rsp);
+            enqueueOutbound(BleQueuePriority::PRIO_CONFIG, rspCh, true, rsp);
+            return;
+        }
+        case BleMsgType::MSG_OTA_STATUS_REQ: {
+            const BleErrorCode perm =
+                security_.checkAccess(connHandle, auth::Permission::PERM_DEVICE_READ);
+            if (perm != BleErrorCode::ERR_OK) {
+                sendError(rspCh, msg.reqId, perm);
+                return;
+            }
+            BleLogicalMessage rsp{};
+            const BleErrorCode rc =
+                telemetryAdapter_.encodeFirmwareStatus(msg.reqId, nextSeq_++, rsp);
+            if (rc != BleErrorCode::ERR_OK) {
+                sendError(rspCh, msg.reqId, rc);
+                return;
+            }
             enqueueOutbound(BleQueuePriority::PRIO_CONFIG, rspCh, true, rsp);
             return;
         }

@@ -35,6 +35,9 @@ enum class Permission : uint8_t {
     PERM_USER_MANAGE,
     PERM_SECURITY_CONFIGURE,
     PERM_SECURITY_AUDIT_READ,
+    PERM_FIRMWARE_UPDATE,
+    PERM_FACTORY_RESET,
+    PERM_RECOVERY_MANAGE,
     PERM_COUNT
 };
 
@@ -84,6 +87,12 @@ inline const char* permissionToStr(Permission p) {
             return "SECURITY_CONFIGURE";
         case Permission::PERM_SECURITY_AUDIT_READ:
             return "SECURITY_AUDIT_READ";
+        case Permission::PERM_FIRMWARE_UPDATE:
+            return "FIRMWARE_UPDATE";
+        case Permission::PERM_FACTORY_RESET:
+            return "FACTORY_RESET";
+        case Permission::PERM_RECOVERY_MANAGE:
+            return "RECOVERY_MANAGE";
         default:
             return "NONE";
     }

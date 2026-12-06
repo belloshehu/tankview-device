@@ -320,6 +320,11 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
         return;
     }
 
+    // Phase 17 Firmware Update, Recovery, Factory Reset & Security Posture routes
+    if (dispatchFirmwareAndSecurityRoutes(sub, req, resp)) {
+        return;
+    }
+
     // ------------------------------------------------------------------------
     // Section 9: Device Information Endpoints (PUBLIC non-sensitive discovery)
     // ------------------------------------------------------------------------
@@ -953,10 +958,22 @@ void ApiRouter::handleGetDevice(const ApiRequest& req, ApiResponse& resp) {
     ApiResponseHelper::beginSuccess(w);
     w.beginObject();
     w.keyString("deviceId", deps_.identity != nullptr ? deps_.identity->getDeviceId() : "TV-UNKNOWN");
+    w.keyString("productModel",
+                deps_.identity != nullptr ? deps_.identity->getInfo().productModel : FW_PRODUCT_NAME);
+    w.keyString("serialNumber",
+                deps_.identity != nullptr ? deps_.identity->getSerialNumber() : "UNPROVISIONED");
     w.keyString("deviceName",
                 deps_.identity != nullptr ? deps_.identity->getInfo().deviceName : FW_PRODUCT_NAME);
     w.keyString("firmwareVersion", FW_VERSION_STRING);
-    w.keyString("hardwareRevision", "TankView-V2");
+    w.keyString("buildId", FW_BUILD_ID);
+    w.keyString("gitCommit", FW_GIT_COMMIT);
+    w.keyString("releaseChannel", FW_RELEASE_CHANNEL);
+    w.keyUInt("securityVersion", FW_SECURITY_VERSION);
+    w.keyUInt("configSchemaVersion", FW_CONFIG_SCHEMA_VERSION);
+    w.keyUInt("storageSchemaVersion", FW_STORAGE_SCHEMA_VERSION);
+    w.keyUInt("bleProtocolVersion", FW_BLE_PROTOCOL_VERSION);
+    w.keyString("hardwareRevision",
+                deps_.identity != nullptr ? deps_.identity->getInfo().hardwareRevision : FW_HW_REV_COMPAT);
     w.keyString("apiVersion", API_VERSION_STR);
     w.keyUInt("uptimeSec", deps_.clock != nullptr ? (deps_.clock->millis() / 1000UL) : 0UL);
     w.endObject();
@@ -997,8 +1014,12 @@ void ApiRouter::handleGetCapabilities(const ApiRequest& req, ApiResponse& resp) 
     w.keyBool("authenticationRequiredForControl", true);
     w.keyBool("physicalPumpActivationPermitted", false);
     w.keyBool("physicalPredictivePumpingEnabled", false);
-    w.keyBool("bleImplemented", false);
-    w.keyBool("cloudImplemented", false);
+    w.keyBool("bleImplemented", ENABLE_BLE != 0);
+    w.keyBool("otaImplemented", ENABLE_OTA != 0);
+    w.keyBool("signedOtaSupported", ENABLE_OTA != 0);
+    w.keyBool("cloudImplemented", ENABLE_FIREBASE != 0);
+    w.keyBool("secureBootEnabled", false);
+    w.keyBool("flashEncryptionEnabled", false);
     w.endObject();
     w.endObject();
     ApiResponseHelper::endSuccess(w, resp, 200U, req.identity.requestId, getCurrentConfigRevision());

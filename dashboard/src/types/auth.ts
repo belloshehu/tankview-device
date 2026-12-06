@@ -24,7 +24,10 @@ export type Permission =
   | 'SYSTEM_DIAGNOSTICS'
   | 'USER_MANAGE'
   | 'SECURITY_CONFIGURE'
-  | 'SECURITY_AUDIT_READ';
+  | 'SECURITY_AUDIT_READ'
+  | 'FIRMWARE_UPDATE'
+  | 'FACTORY_RESET'
+  | 'RECOVERY_MANAGE';
 
 export type TransportSecurityMode =
   | 'TLS_REQUIRED_UNPROVISIONED'

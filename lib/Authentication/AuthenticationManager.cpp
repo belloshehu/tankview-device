@@ -39,6 +39,8 @@ AuthenticationManager::AuthenticationManager(const hal::IClock& clock, PasswordH
       transport_(transportSecurity),
       timeSvc_(timeService),
       requirePhysForSetup_(true),
+      ownershipCleanupCb_(nullptr),
+      ownershipCleanupCtx_(nullptr),
       nextJobId_(1UL),
       workerBusy_(false),
       lastPbkdf2DurationMs_(0UL)
@@ -258,6 +260,80 @@ AuthOutcome AuthenticationManager::completeInitialSetup(const char* username,
 
     audit_.recordEvent(SecurityAuditEventType::AUDIT_INITIAL_ADMIN_SETUP, adminId, "setup", true,
                        "initial_admin_configured", true);
+    unlock();
+    return out;
+}
+
+AuthOutcome AuthenticationManager::authenticateCredentialsForBle(
+    const char* username, const char* password, const char* peerId,
+    const char* existingSessionToRotate) {
+    if (!lock()) {
+        return makeErrorOutcome(AuthResultCode::AUTH_WORKER_BUSY, "auth_lock_timeout");
+    }
+    if (users_.isCorrupted()) {
+        unlock();
+        return makeErrorOutcome(AuthResultCode::AUTH_CREDENTIAL_STORAGE_ERROR,
+                                "credential_store_corrupted");
+    }
+    if (!users_.isInitialSetupCompleted()) {
+        unlock();
+        return makeErrorOutcome(AuthResultCode::AUTH_SETUP_REQUIRED, "initial_setup_required");
+    }
+    if (username == nullptr || password == nullptr || username[0] == '\0' || password[0] == '\0') {
+        unlock();
+        return makeErrorOutcome(AuthResultCode::AUTH_INVALID_CREDENTIALS, "invalid_credentials");
+    }
+    const char* ip = (peerId != nullptr) ? peerId : "ble";
+    const LoginThrottleResult rl = rateLimiter_.checkAllowed(username, ip);
+    if (!rl.allowed) {
+        audit_.recordEvent(SecurityAuditEventType::AUDIT_RATE_LIMITED, 0UL, ip, false, rl.scope);
+        AuthOutcome out = makeErrorOutcome(AuthResultCode::AUTH_RATE_LIMITED, "login_rate_limited",
+                                           rl.retryAfterSec);
+        unlock();
+        return out;
+    }
+
+    users_.refreshAccountExpirations(getCurrentEpochSec());
+    const UserRecord* user = users_.findByUsername(username);
+    const size_t pwLen     = strlen(password);
+    bool verified          = false;
+    const hal::TimeMs t0   = clock_.millis();
+    if (user != nullptr && user->status == AccountStatus::ACCT_ACTIVE) {
+        verified = hasher_.verifyPassword(password, pwLen, user->passwordHash);
+    } else {
+        performDummyPbkdf2Verify(password, pwLen);
+    }
+    lastPbkdf2DurationMs_ = static_cast<uint32_t>(clock_.millis() - t0);
+
+    if (!verified || user == nullptr) {
+        rateLimiter_.recordFailure(username, ip);
+        audit_.recordEvent(SecurityAuditEventType::AUDIT_LOGIN_FAILED,
+                           (user != nullptr) ? user->userId : 0UL, ip, false, "ble_login_failed");
+        unlock();
+        return makeErrorOutcome(AuthResultCode::AUTH_INVALID_CREDENTIALS, "invalid_credentials");
+    }
+
+    const SessionCreateResult scr = sessions_.createSession(
+        *user, SessionAuthMethod::SESS_BEARER_API, ip, existingSessionToRotate);
+    if (!scr.ok) {
+        unlock();
+        return makeErrorOutcome(AuthResultCode::AUTH_CREDENTIAL_STORAGE_ERROR, scr.errorReason);
+    }
+    rateLimiter_.recordSuccess(username, ip);
+    audit_.recordEvent(SecurityAuditEventType::AUDIT_LOGIN_SUCCESS, user->userId, ip, true,
+                       "ble_login_ok");
+
+    AuthOutcome out{};
+    out.ok         = true;
+    out.code       = AuthResultCode::AUTH_OK;
+    out.httpStatus = 200U;
+    out.userId     = user->userId;
+    out.role       = user->role;
+    out.detail     = "login_ok";
+    strncpy(out.username, user->username, sizeof(out.username) - 1U);
+    strncpy(out.sessionId, scr.sessionId, sizeof(out.sessionId) - 1U);
+    strncpy(out.rawTokenHex, scr.rawTokenHex, sizeof(out.rawTokenHex) - 1U);
+    strncpy(out.csrfTokenHex, scr.csrfTokenHex, sizeof(out.csrfTokenHex) - 1U);
     unlock();
     return out;
 }
@@ -850,8 +926,11 @@ AuthOutcome AuthenticationManager::transferOwnership(const char* physicalChallen
         ust = users_.resetPrimaryAdminPasswordForRecovery(newAdminUsername, newHash, getBootId(),
                                                           getCurrentEpochSec(), ownerId);
     } else {
-        ust     = users_.updatePasswordHash(keepAdminId, newHash);
+        ust     = users_.updateUsername(keepAdminId, newAdminUsername);
         ownerId = keepAdminId;
+        if (ust == UserOpStatus::UOP_OK) {
+            ust = users_.updatePasswordHash(keepAdminId, newHash);
+        }
         if (ust == UserOpStatus::UOP_OK && newDisplayName != nullptr && newDisplayName[0] != '\0') {
             (void)users_.updateDisplayName(keepAdminId, newDisplayName);
         }
@@ -860,6 +939,10 @@ AuthOutcome AuthenticationManager::transferOwnership(const char* physicalChallen
     if (ust != UserOpStatus::UOP_OK) {
         unlock();
         return makeErrorOutcome(mapUserOpError(ust), "ownership_transfer_failed");
+    }
+
+    if (ownershipCleanupCb_ != nullptr) {
+        ownershipCleanupCb_(ownershipCleanupCtx_);
     }
 
     rateLimiter_.reset();
@@ -873,6 +956,7 @@ AuthOutcome AuthenticationManager::transferOwnership(const char* physicalChallen
     out.userId     = ownerId;
     out.role       = UserRole::UROLE_ADMINISTRATOR;
     out.detail     = "ownership_transferred";
+    strncpy(out.username, newAdminUsername, sizeof(out.username) - 1U);
     unlock();
     return out;
 }

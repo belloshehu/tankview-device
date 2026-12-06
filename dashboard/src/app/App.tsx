@@ -59,6 +59,7 @@ const loadEnergySettings = () => import('../pages/SettingsPages').then((m) => m.
 const loadNetworkSettings = () => import('../pages/SettingsPages').then((m) => m.NetworkSettingsPage);
 const loadUserSettings = () => import('../pages/SettingsPages').then((m) => m.UserManagementPage);
 const loadStorageSettings = () => import('../pages/SettingsPages').then((m) => m.StorageBackupPage);
+const loadFirmwareSystem = () => import('../pages/FirmwareSystemPage').then((m) => m.FirmwareSystemPage);
 const loadDiagnostics = () => import('../pages/DiagnosticsPage').then((m) => m.DiagnosticsPage);
 
 interface ErrorBoundaryState {
@@ -201,6 +202,9 @@ export function App(): JSX.Element {
         break;
       case 'settings-storage':
         page = <LazyPage loader={loadStorageSettings} label="Storage & Config Backup" />;
+        break;
+      case 'settings-firmware':
+        page = <LazyPage loader={loadFirmwareSystem} label="Firmware & Security" />;
         break;
       case 'diagnostics':
         page = <LazyPage loader={loadDiagnostics} label="System Diagnostics" />;

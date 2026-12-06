@@ -9,14 +9,19 @@
 #include "ButtonManager.h"
 #include "CaptivePortal.h"
 #include "CommandGateway.h"
+#include "ConfigurationMigrationManager.h"
 #include "DeviceIdentity.h"
 #include "DisplayManager.h"
 #include "DryRunProtectionInterface.h"
 #include "Esp32BoardHal.h"
 #include "Esp32HttpServerTransport.h"
+#include "Esp32OtaPartitionAdapter.h"
 #include "Esp32SystemHealthProvider.h"
 #include "Esp32WiFiDriver.h"
+#include "FactoryResetManager.h"
+#include "FirmwareUpdateManager.h"
 #include "FloatSwitch/FloatSwitchSensor.h"
+#include "ProductionLogger.h"
 #include "HardwareCapabilityRegistry.h"
 #include "HardwareInitManager.h"
 #include "IndicatorController.h"
@@ -88,6 +93,7 @@ using namespace tankview::ws;
 using namespace tankview::webserver;
 using namespace tankview::auth;
 using namespace tankview::resources;
+using namespace tankview::ota;
 
 namespace {
 
@@ -199,13 +205,39 @@ TelemetryService gTelemetryService(gClock, gInterCoreHub, gDeviceIdentity,
 StaticFileServer gStaticFileServer(&gWebUiFs);
 PredictiveMaintenanceEngine gMaintenanceEngine(gClock, &gKvStore,
                                                &gResourceManager);
+ProductionLogger gProdLogger;
+ConfigurationMigrationManager gConfigMigration(gKvStore);
+Esp32OtaPartitionAdapter gOtaPartitionAdapter;
+FirmwareManifestValidator gOtaManifestValidator(&gKvStore);
+FirmwareSignatureVerifier gOtaSignatureVerifier;
+UpdateSafetyPolicy gOtaSafetyPolicy(&gPumpController, &gSafetyManager,
+                                    &gResourceManager);
+BootValidationManager gBootValidator(gOtaPartitionAdapter, &gKvStore);
+FirmwareRecoveryManager gRecoveryManager(&gPumpController, &gSafetyManager,
+                                         &gSecurityAudit);
+FirmwareUpdateManager gFirmwareUpdateManager(
+    gClock, gOtaPartitionAdapter, gOtaManifestValidator, gOtaSignatureVerifier,
+    gOtaSafetyPolicy, gBootValidator, gRecoveryManager, &gPhysicalAuth,
+    &gSecurityAudit, &gConfigMigration);
 NimBleTransport gNimBleTransport;
 BleManager gBleManager(
     BleServiceDependencies{&gClock, &gDeviceIdentity, &gTelemetryService,
                            &gCommandGateway, &gConfigService, &gStorageManager,
                            &gWiFiManager, &gProvisioningManager,
-                           &gResourceManager, &gMaintenanceEngine},
+                           &gResourceManager, &gMaintenanceEngine,
+                           &gFirmwareUpdateManager},
     gNimBleTransport, &gAuthManager, &gPhysicalAuth, &gSecurityAudit);
+void onClearBleBondsForReset(void * /*ctx*/) {
+  gBleManager.clearAllTrustedDevices(true);
+}
+void onResetLearnedModelsForReset(void * /*ctx*/) {
+  gPredictionEngine.resetLearnedModels(ModelInvalidationReason::MANUAL_RESET);
+}
+FactoryResetManager gFactoryResetManager(FactoryResetDependencies{
+    &gKvStore, &gStorageManager, &gConfigService, &gNetworkConfigStore,
+    &gAuthManager, &gPhysicalAuth, &gSecurityAudit, &gTransportSec,
+    &gDeviceIdentity, &gPumpController, &gSafetyManager,
+    onClearBleBondsForReset, nullptr, onResetLearnedModelsForReset, nullptr});
 ApiRouter gApiRouter(ApiServiceDeps{
     &gClock,          &gDeviceIdentity,     &gTelemetryService,
     &gCommandGateway, &gSecurityMiddleware, &gRateLimiter,
@@ -213,7 +245,8 @@ ApiRouter gApiRouter(ApiServiceDeps{
     &gSafetyManager,  &gStorageManager,     &gPredictionEngine,
     &gWiFiManager,    &gTimeService,        &gSysHealthMonitor,
     &gTaskManager,    &gAuthManager,        &gResourceManager,
-    &gAppCoordinator, &gBleManager,         &gMaintenanceEngine});
+    &gAppCoordinator, &gBleManager,         &gMaintenanceEngine,
+    &gFirmwareUpdateManager, &gFactoryResetManager});
 WebSocketManager gWsManager(gClock, gSecurityMiddleware, gRateLimiter);
 Esp32HttpServerTransport gHttpTransport;
 WebServerManager gWebServerManager(gHttpTransport, gApiRouter,
@@ -241,6 +274,46 @@ uint32_t gLastDiagUnexpDisc = 0UL;
 uint32_t gLastDiagIntentDisc = 0UL;
 bool gLastBleCoexActive = false;
 OperatingProfile gLastAppliedProfile = OperatingProfile::LOCAL_WEB;
+bool gOtaOptionalServicesPaused = false;
+bool gLastPersistedLockout = false;
+
+void onOtaPauseOptionalServices(void * /*ctx*/, bool pause) {
+  gOtaOptionalServicesPaused = pause;
+  if (pause) {
+    if (gBleManager.getState() != BleLifecycleState::BLE_DISABLED) {
+      gBleManager.shutdown();
+    }
+    gWsManager.disconnectAll();
+    gProdLogger.log(LogLevel::WARN, LogCategory::OTA, gClock.millis() / 1000UL,
+                    "ota_optional_services_paused");
+  } else {
+    gProdLogger.log(LogLevel::INFO, LogCategory::OTA, gClock.millis() / 1000UL,
+                    "ota_optional_services_resumed");
+  }
+}
+
+void onOwnershipTransferCleanup(void * /*ctx*/) {
+  gBleManager.clearAllTrustedDevices(true);
+  gNetworkConfigStore.resetNetworkConfig();
+  gNetworkConfigStore.rotateDeviceApPassword();
+  gTransportSec.clearTlsCredentials();
+  gDeviceIdentity.clearCloudClaim(&gKvStore);
+  gDeviceIdentity.resetHostnameToDefault();
+  gKvStore.removeKey("tv_meta", "sync_seq");
+  gProdLogger.log(LogLevel::WARN, LogCategory::AUTH, gClock.millis() / 1000UL,
+                  "ownership_transfer_cleanup_done");
+}
+
+bool onFirmwareUploadStream(void * /*ctx*/, const RequestIdentity &id,
+                            size_t totalBytes, const uint8_t *chunk,
+                            size_t chunkLen, bool isFirst, bool isLast,
+                            uint16_t &outHttpStatus, char *outJson,
+                            size_t outJsonCap) {
+  return gApiRouter.handleStreamingFirmwareChunk(id, totalBytes, chunk,
+                                                 chunkLen, isFirst, isLast,
+                                                 outHttpStatus, outJson,
+                                                 outJsonCap);
+}
 
 const char *diagStaStateStr(StaLinkState s) {
   switch (s) {
@@ -957,7 +1030,9 @@ void storageTaskStep(void * /*ctx*/) {
 // CORE 0 — DisplayUiTask (Priority 1, 200 ms <= 5 FPS)
 // ============================================================================
 void displayUiTaskStep(void * /*ctx*/) {
+#if !TANKVIEW_PROD_BUILD
   gSerialDiag.emitIfDue(gSensorManager, gClock.millis(), serialWriteLine);
+#endif
   gDisplayManager.tick();
 }
 
@@ -1053,9 +1128,38 @@ void networkTaskStep(void * /*ctx*/) {
   rIn.resourcePressure = gResourceManager.getPressureState();
   gAppCoordinator.evaluateReadiness(rIn);
 
+  // Continuously persist SafetyManager lockout state transitions so lockouts survive OTA/rollback
+  if (stSnap.lockoutActive != gLastPersistedLockout) {
+    gLastPersistedLockout = stSnap.lockoutActive;
+    PersistentSafetyMetadata sm = gStorageManager.getSafetyMetadata();
+    sm.lockoutActive = stSnap.lockoutActive;
+    sm.requiredRecovery = stSnap.lockoutActive
+                              ? FaultRecoveryAction::AUTHORIZED_RESET_REQUIRED
+                              : FaultRecoveryAction::NONE;
+    gStorageManager.persistSafetyMetadata(sm);
+  }
+
+  // Evaluate Phase 17 post-OTA boot validation & upload idle timeout (Core 0, zero extra tasks)
+  {
+    const ResourceTelemetrySnapshot resSnap = gResourceManager.getSnapshot();
+    BootHealthInputs bhi{};
+    bhi.configLoadedOk      = !gBootConfigCorrupted && !gConfigMigration.getLastReport().requiresRecoveryMode;
+    bhi.halInitializedOk    = true;
+    bhi.safetyInitializedOk = true;
+    bhi.pumpControllerOk    = true;
+    bhi.pumpRelaySafeOff    = !gPumpRelay.isEnergized();
+    bhi.storageCompatibleOk = gStorageManager.getTelemetrySnapshot().fsMounted;
+    bhi.controlTaskHealthy  = (stSnap.missedLoopDeadlines < 5UL);
+    bhi.watchdogHealthy     = true;
+    bhi.freeHeapBytes       = resSnap.freeInternalHeapBytes;
+    bhi.uptimeMs            = gClock.millis();
+    gFirmwareUpdateManager.tick(bhi);
+  }
+
   // Apply runtime OperatingProfile changes cleanly (never auto-restarts pump).
   const OperatingProfile curProf = gAppCoordinator.getActiveProfile();
-  if (curProf != gLastAppliedProfile) {
+  if (!gOtaOptionalServicesPaused && !gRecoveryManager.isRecoveryActive() &&
+      curProf != gLastAppliedProfile) {
     gLastAppliedProfile = curProf;
     if (curProf == OperatingProfile::MOBILE) {
       gBleManager.setEnabled(true);
@@ -1065,7 +1169,9 @@ void networkTaskStep(void * /*ctx*/) {
   }
 
   gWebServerManager.tick(&mcDiag);
-  gBleManager.tick();
+  if (!gOtaOptionalServicesPaused && !gRecoveryManager.isRecoveryActive()) {
+    gBleManager.tick();
+  }
   const bool bleActiveNow =
       (gBleManager.getState() != BleLifecycleState::BLE_DISABLED);
   if (bleActiveNow != gLastBleCoexActive) {
@@ -1074,7 +1180,7 @@ void networkTaskStep(void * /*ctx*/) {
   }
 
   // Emit lightweight, secret-free Wi-Fi diagnostics on state/disconnect changes
-  // and periodically every 30 s on Core 0 NetworkTask (never blocks Core 1).
+  // (periodic 30 s chatter suppressed in production builds to minimize serial I/O).
   const hal::TimeMs netNowMs = gClock.millis();
   {
     const NetworkTelemetrySnapshot nt = gWiFiManager.getTelemetrySnapshot();
@@ -1083,7 +1189,11 @@ void networkTaskStep(void * /*ctx*/) {
         (nt.staState != gLastDiagStaState) || (nt.apState != gLastDiagApState) ||
         (nt.unexpectedDisconnectCount != gLastDiagUnexpDisc) ||
         (nt.intentionalDisconnectCount != gLastDiagIntentDisc);
+#if TANKVIEW_PROD_BUILD
+    const bool periodicDue = false;
+#else
     const bool periodicDue = (netNowMs - gLastWifiDiagMs) >= 30000UL;
+#endif
     if (stateChanged || periodicDue) {
       gWifiDiagBaselineSet = true;
       gLastDiagNetState = nt.networkState;
@@ -1096,13 +1206,13 @@ void networkTaskStep(void * /*ctx*/) {
     }
   }
 
-  // Emit one-shot post-boot FreeRTOS task stack high-water marks once tasks
-  // have executed (~3 s after boot), plus periodic [BENCH] runtime metrics in
-  // hardware-test builds (zero secrets, Core 0 only).
+  // Emit one-shot post-boot FreeRTOS task stack high-water marks (dev/hwtest/staging only).
+#if !TANKVIEW_PROD_BUILD
   if (!gPostBootTaskHwmLogged && netNowMs >= 3000UL) {
     gPostBootTaskHwmLogged = true;
     emitTaskStackDiagnostics("TASKS_3S", mcDiag);
   }
+#endif
 #if defined(TANKVIEW_HWTEST_DIAG) && (TANKVIEW_HWTEST_DIAG != 0)
   if ((netNowMs - gLastBenchDiagMs) >= 10000UL) {
     gLastBenchDiagMs = netNowMs;
@@ -1230,9 +1340,14 @@ void setup() {
   gPredictionEngine.loadPersistedModels();
   gPumpController.attachPredictionAdvisor(&gPredictionEngine);
 
-  // 8. Initialize Phase 8 DeviceIdentity, WiFiManager & NtpSyncManager (100%
-  // non-blocking!).
-  gDeviceIdentity.init();
+  // 8. Initialize Phase 8/17 DeviceIdentity (loads immutable tv_mfg), ConfigMigration,
+  // WiFiManager & NtpSyncManager (100% non-blocking!).
+  gDeviceIdentity.init(nullptr, &gKvStore);
+  const MigrationReport migRep = gConfigMigration.evaluateAndMigrate();
+  if (migRep.requiresRecoveryMode) {
+    gRecoveryManager.enterRecoveryMode(RecoveryReason::REC_CONFIG_CORRUPTED,
+                                       migRep.detail);
+  }
   gWiFiManager.init();
   const NetworkConfiguration &ncfg = gWiFiManager.getConfig();
   gNtpSyncManager.configure(ncfg.ntpEnabled, ncfg.ntpServerPrimary,
@@ -1247,11 +1362,23 @@ void setup() {
     gProvisioningManager.startProvisioning();
   }
 
-  // 9. Initialize Phase 10 AuthenticationManager & register interactive GLCD
-  // menu.
+  // 9. Initialize Phase 10/17 AuthenticationManager, OTA & register interactive GLCD menu.
   gAuthManager.init(gDeviceIdentity.getDeviceId());
   gAuthManager.setAllowedOriginHost(gDeviceIdentity.getHostname());
+  gAuthManager.setOwnershipCleanupCallback(onOwnershipTransferCleanup, nullptr);
+  if (gTransportSec.getStatus().certFingerprintSha256[0] != '\0') {
+    gDeviceIdentity.setAttestationFingerprint(
+        gTransportSec.getStatus().certFingerprintSha256);
+  }
+  gOtaSafetyPolicy.setOptionalServicePauseHandler(onOtaPauseOptionalServices,
+                                                  nullptr);
+  gFirmwareUpdateManager.init(TANKVIEW_PROD_BUILD != 0);
+  if (gUserManager.isCorrupted()) {
+    gRecoveryManager.enterRecoveryMode(RecoveryReason::REC_AUTH_CORRUPTED,
+                                       "credential_store_corrupted");
+  }
   gHttpTransport.configureTls(&gKvStore, &gTransportSec);
+  gHttpTransport.setFirmwareUploadHandler(onFirmwareUploadStream, nullptr);
   gWsManager.attachAuthenticationManager(&gAuthManager);
   gWebServerManager.attachAuthenticationManager(&gAuthManager);
 
@@ -1262,6 +1389,8 @@ void setup() {
   gMenuManager.attachAuthenticationServices(&gAuthManager, &gPhysicalAuth);
   gMenuManager.attachBleManager(&gBleManager);
   gMenuManager.attachMaintenanceEngine(&gMaintenanceEngine);
+  gMenuManager.attachFirmwareAndResetServices(&gFirmwareUpdateManager,
+                                              &gFactoryResetManager);
   gDisplayManager.setRefreshIntervalMs(app_config::DISPLAY_REFRESH_INTERVAL_MS);
   gDisplayManager.registerScreen(&gMenuManager);
 

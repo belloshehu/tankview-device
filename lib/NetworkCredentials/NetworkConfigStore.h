@@ -53,6 +53,10 @@ public:
     // Never returns a universal hardcoded password!
     storage::StorageResult getOrCreateDeviceApPassword(char* outPassword, size_t maxLen);
 
+    // Rotates the per-device AP secret during ownership transfer or full factory decommission.
+    storage::StorageResult rotateDeviceApPassword(char* outNewPassword = nullptr,
+                                                  size_t maxLen = 0U);
+
     bool isHardwareNvsEncryptionEnabled() const { return false; }  // Honest without eFuses burned
     uint32_t getLastSequence() const { return lastSequence_; }
 

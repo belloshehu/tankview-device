@@ -250,6 +250,16 @@ static constexpr uint8_t  DIAG_PERSISTENCE_REQUIRED       = 2U;    // Consecutiv
 static constexpr uint32_t DIAG_NOTIFICATION_COOLDOWN_MS   = 3600000UL;  // 1 hour dedup cooldown
 static constexpr uint32_t DIAG_CHECKPOINT_INTERVAL_MS     = 300000UL;   // 5 min flash-wear batching
 
+// Phase 17: Security Hardening, Signed Dual-Slot OTA & Production Recovery (4 MiB Flash / 0 B PSRAM)
+static constexpr uint32_t OTA_APP_SLOT_CAPACITY_BYTES     = 1703936UL;  // 1,664 KiB (0x1A0000)
+static constexpr size_t   OTA_STREAM_CHUNK_BYTES          = 2048U;      // Fixed streaming buffer (no full-image RAM load)
+static constexpr uint32_t OTA_MIN_FREE_HEAP_BYTES         = 24576UL;    // Minimum free heap to admit OTA
+static constexpr uint32_t OTA_MIN_LARGEST_BLOCK_BYTES     = 16384UL;    // Minimum contiguous block for OTA
+static constexpr uint32_t OTA_BOOT_VALIDATE_WINDOW_MS     = 10000UL;    // 10 s healthy Core 1 run before confirming OTA boot
+static constexpr uint8_t  OTA_MAX_CONSECUTIVE_BOOT_FAILS  = 3U;         // Auto-rollback / recovery threshold
+static constexpr uint32_t OTA_UPLOAD_IDLE_TIMEOUT_MS      = 45000UL;    // Abort stalled upload
+static constexpr size_t   PROD_LOG_RING_CAPACITY          = 16U;        // Bounded zero-heap production log ring
+
 }  // namespace app_config
 }  // namespace tankview
 

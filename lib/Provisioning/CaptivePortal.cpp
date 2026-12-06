@@ -323,7 +323,9 @@ esp_err_t CaptivePortal::handleScan(httpd_req_t* req) {
     }
     char q[64] = {0};
     char tok[24] = {0};
-    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) {
+    if (httpd_req_get_hdr_value_len(req, "X-Portal-Token") > 0U) {
+        httpd_req_get_hdr_value_str(req, "X-Portal-Token", tok, sizeof(tok));
+    } else if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) {
         extractFormField(q, "token", tok, sizeof(tok));
     }
     self->prov_.triggerScan(tok);
@@ -346,7 +348,10 @@ esp_err_t CaptivePortal::handleConnect(httpd_req_t* req) {
     }
     const ProvisioningRequestStatus st =
         self->handleConnectFormPayload(body, static_cast<size_t>(r));
-    memset(body, 0, sizeof(body));
+    volatile char* pBody = body;
+    for (size_t i = 0U; i < sizeof(body); ++i) {
+        pBody[i] = 0;
+    }
     Serial.printf("[PORTAL] connect_req status=%u\n", static_cast<unsigned>(st));
     if (st == ProvisioningRequestStatus::REQ_UNAUTHORIZED) {
         httpd_resp_set_status(req, "403 Forbidden");
@@ -367,7 +372,9 @@ esp_err_t CaptivePortal::handleConnect(httpd_req_t* req) {
 esp_err_t CaptivePortal::handleCancel(httpd_req_t* req) {
     CaptivePortal* self = static_cast<CaptivePortal*>(req->user_ctx);
     char q[64] = {0}, tok[24] = {0};
-    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) {
+    if (httpd_req_get_hdr_value_len(req, "X-Portal-Token") > 0U) {
+        httpd_req_get_hdr_value_str(req, "X-Portal-Token", tok, sizeof(tok));
+    } else if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) {
         extractFormField(q, "token", tok, sizeof(tok));
     }
     const ProvisioningRequestStatus st = self->prov_.cancelProvisioning(tok);

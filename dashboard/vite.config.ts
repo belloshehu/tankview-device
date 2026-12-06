@@ -34,7 +34,7 @@ export default defineConfig(({ mode }) => {
     plugins: [stripDevMocksPlugin(enableMocks), preact(), tailwindcss()],
     define: {
       __ENABLE_MOCKS__: JSON.stringify(enableMocks),
-      __APP_VERSION__: JSON.stringify('2.0.0-p13'),
+      __APP_VERSION__: JSON.stringify('2.0.0-p17'),
     },
     build: {
       outDir: 'dist',

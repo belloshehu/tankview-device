@@ -86,10 +86,12 @@ void WebServerManager::tick(const tasks::MulticoreDiagnosticsSnapshot* mcDiag) {
         }
     }
 
-    // Advertise _http._tcp via mDNS when operational STA + server active
+    // Advertise _https._tcp (port 443) when TLS is active, or _http._tcp otherwise
     if (transport_.isRunning() && mdns_ != nullptr && mdns_->isActive() && !mdnsHttpAdvertised_) {
         (void)identity_;
-        mdns_->advertiseHttpService(port_, false /* https */);
+        const bool tlsOn = transport_.isTlsActive();
+        const uint16_t advPort = (tlsOn && port_ == 80U) ? 443U : port_;
+        mdns_->advertiseHttpService(advPort, tlsOn);
         mdnsHttpAdvertised_ = true;
     } else if (!transport_.isRunning()) {
         mdnsHttpAdvertised_ = false;

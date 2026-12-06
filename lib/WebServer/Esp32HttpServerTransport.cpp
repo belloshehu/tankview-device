@@ -3,6 +3,8 @@
 #ifdef ARDUINO
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <lwip/inet.h>
+#include <lwip/sockets.h>
 #endif
 
 #include <stdio.h>
@@ -33,7 +35,9 @@ Esp32HttpServerTransport::Esp32HttpServerTransport()
       nextReqSeq_(1UL),
       handlers_{},
       tlsKv_(nullptr),
-      transportSec_(nullptr)
+      transportSec_(nullptr),
+      fwUploadFn_(nullptr),
+      fwUploadCtx_(nullptr)
 #ifdef ARDUINO
       ,
       reqBodyBuf_(nullptr),
@@ -108,7 +112,38 @@ void Esp32HttpServerTransport::extractIdentity(httpd_req_t* req, uint32_t seq,
                                                security::RequestIdentity& outId) {
     memset(&outId, 0, sizeof(outId));
     snprintf(outId.requestId, sizeof(outId.requestId), "req-%lu", static_cast<unsigned long>(seq));
-    snprintf(outId.clientIp, sizeof(outId.clientIp), "fd-%d", httpd_req_to_sockfd(req));
+    const int sockFd = httpd_req_to_sockfd(req);
+    bool gotPeerIp   = false;
+    if (sockFd >= 0) {
+        struct sockaddr_storage addr;
+        socklen_t addrLen = sizeof(addr);
+        if (lwip_getpeername(sockFd, reinterpret_cast<struct sockaddr*>(&addr), &addrLen) == 0) {
+            if (addr.ss_family == AF_INET) {
+                const auto* sin = reinterpret_cast<const struct sockaddr_in*>(&addr);
+                if (inet_ntop(AF_INET, &sin->sin_addr, outId.clientIp, sizeof(outId.clientIp)) !=
+                    nullptr) {
+                    gotPeerIp = true;
+                }
+            } else if (addr.ss_family == AF_INET6) {
+                const auto* sin6 = reinterpret_cast<const struct sockaddr_in6*>(&addr);
+                const uint32_t* w = sin6->sin6_addr.un.u32_addr;
+                if (w[0] == 0U && w[1] == 0U && ntohl(w[2]) == 0x0000FFFFUL) {
+                    struct in_addr v4;
+                    v4.s_addr = w[3];
+                    if (inet_ntop(AF_INET, &v4, outId.clientIp, sizeof(outId.clientIp)) !=
+                        nullptr) {
+                        gotPeerIp = true;
+                    }
+                } else if (inet_ntop(AF_INET6, &sin6->sin6_addr, outId.clientIp,
+                                     sizeof(outId.clientIp)) != nullptr) {
+                    gotPeerIp = true;
+                }
+            }
+        }
+    }
+    if (!gotPeerIp) {
+        snprintf(outId.clientIp, sizeof(outId.clientIp), "fd-%d", sockFd);
+    }
 
     if (httpd_req_get_hdr_value_len(req, "Origin") > 0U) {
         httpd_req_get_hdr_value_str(req, "Origin", outId.origin, sizeof(outId.origin));
@@ -196,6 +231,12 @@ esp_err_t Esp32HttpServerTransport::handleApiRequest(httpd_req_t* req) {
     httpd_resp_set_type(req, apiResp.contentType);
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+    if (self->tlsActive_) {
+        httpd_resp_set_hdr(req, "Strict-Transport-Security", "max-age=31536000");
+    }
+    if (apiReq.payloadTooLarge) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+    }
     if (apiResp.corsEchoOrigin && apiResp.allowedOrigin[0] != '\0') {
         httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", apiResp.allowedOrigin);
         httpd_resp_set_hdr(req, "Access-Control-Allow-Credentials", "true");
@@ -211,6 +252,98 @@ esp_err_t Esp32HttpServerTransport::handleApiRequest(httpd_req_t* req) {
     }
     httpd_resp_send(req, apiResp.bodyBuf, static_cast<ssize_t>(apiResp.bodyLen));
     auth::CryptoRng::secureZero(&apiReq.identity, sizeof(apiReq.identity));
+    if (strncmp(apiReq.path, "/api/v1/auth/", 13U) == 0 ||
+        strncmp(apiReq.path, "/api/v1/users", 13U) == 0 ||
+        strncmp(apiReq.path, "/api/v1/network/", 16U) == 0 ||
+        strncmp(apiReq.path, "/api/v1/security/", 17U) == 0) {
+        if (self->reqBodyBuf_ != nullptr) {
+            auth::CryptoRng::secureZero(self->reqBodyBuf_, kReqBodyBufCap);
+        }
+        if (self->respBodyBuf_ != nullptr) {
+            auth::CryptoRng::secureZero(self->respBodyBuf_, kRespBodyBufCap);
+        }
+    }
+    return ESP_OK;
+}
+
+esp_err_t Esp32HttpServerTransport::handleFirmwareUploadRequest(httpd_req_t* req) {
+    auto* self = static_cast<Esp32HttpServerTransport*>(req->user_ctx);
+    if (self == nullptr || self->fwUploadFn_ == nullptr || self->staticChunkBuf_ == nullptr ||
+        self->respBodyBuf_ == nullptr) {
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        httpd_resp_set_type(req, "application/json; charset=utf-8");
+        httpd_resp_sendstr(req, "{\"ok\":false,\"error\":{\"code\":\"OTA_UNAVAILABLE\",\"message\":\"Firmware upload handler unavailable\"}}");
+        return ESP_OK;
+    }
+
+    ++self->httpRequests_;
+    security::RequestIdentity id{};
+    extractIdentity(req, self->nextReqSeq_++, id);
+
+    uint16_t statusCode = 500U;
+    self->respBodyBuf_[0] = '\0';
+    const size_t totalLen = req->content_len;
+    if (totalLen == 0U || totalLen > app_config::OTA_APP_SLOT_CAPACITY_BYTES) {
+        (void)self->fwUploadFn_(self->fwUploadCtx_, id, totalLen, nullptr, 0U, true, true,
+                                statusCode, self->respBodyBuf_, kRespBodyBufCap);
+        httpd_resp_set_status(req, mapStatusLine(statusCode != 0U ? statusCode : 413U));
+        httpd_resp_set_type(req, "application/json; charset=utf-8");
+        httpd_resp_set_hdr(req, "Connection", "close");
+        httpd_resp_sendstr(req, self->respBodyBuf_[0] != '\0'
+                                    ? self->respBodyBuf_
+                                    : "{\"ok\":false,\"error\":{\"code\":\"OTA_SIZE_INVALID\"}}");
+        auth::CryptoRng::secureZero(&id, sizeof(id));
+        return ESP_OK;
+    }
+
+    size_t   received = 0U;
+    bool     ok       = true;
+    uint32_t chunks   = 0UL;
+    while (received < totalLen) {
+        const size_t remaining = totalLen - received;
+        const size_t toRead    = (remaining < kStaticChunkCap) ? remaining : kStaticChunkCap;
+        const int r = httpd_req_recv(
+            req, reinterpret_cast<char*>(self->staticChunkBuf_), toRead);
+        if (r <= 0) {
+            if (r == HTTPD_SOCK_ERR_TIMEOUT) {
+                continue;
+            }
+            ok         = false;
+            statusCode = 408U;
+            snprintf(self->respBodyBuf_, kRespBodyBufCap,
+                     "{\"ok\":false,\"error\":{\"code\":\"OTA_STREAM_INTERRUPTED\",\"message\":\"Firmware transfer interrupted\"}}");
+            (void)self->fwUploadFn_(self->fwUploadCtx_, id, totalLen, nullptr, 0U, false, true,
+                                    statusCode, self->respBodyBuf_, kRespBodyBufCap);
+            break;
+        }
+        const bool isFirst = (received == 0U);
+        received += static_cast<size_t>(r);
+        const bool isLast = (received >= totalLen);
+        ok = self->fwUploadFn_(self->fwUploadCtx_, id, totalLen, self->staticChunkBuf_,
+                               static_cast<size_t>(r), isFirst, isLast, statusCode,
+                               self->respBodyBuf_, kRespBodyBufCap);
+        if (!ok) {
+            break;
+        }
+        if ((++chunks & 3UL) == 0UL) {
+            vTaskDelay(1);  // Cooperative Core 0 yield during flash writes
+        }
+    }
+
+    httpd_resp_set_status(req, mapStatusLine(statusCode));
+    httpd_resp_set_type(req, "application/json; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+    if (self->tlsActive_) {
+        httpd_resp_set_hdr(req, "Strict-Transport-Security", "max-age=31536000");
+    }
+    if (!ok) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+    }
+    httpd_resp_sendstr(req, self->respBodyBuf_[0] != '\0'
+                                ? self->respBodyBuf_
+                                : (ok ? "{\"ok\":true}" : "{\"ok\":false}"));
+    auth::CryptoRng::secureZero(&id, sizeof(id));
     return ESP_OK;
 }
 
@@ -408,7 +541,7 @@ bool Esp32HttpServerTransport::start(uint16_t port, const HttpTransportHandlers&
             sslCfg.httpd.task_priority    = app_config::HTTP_SERVER_TASK_PRIORITY;
             sslCfg.httpd.stack_size       = app_config::HTTP_SERVER_STACK_BYTES + 2048U;
             sslCfg.httpd.max_open_sockets = app_config::TLS_MAX_CONCURRENT_SOCKETS;
-            sslCfg.httpd.max_uri_handlers = 10U;
+            sslCfg.httpd.max_uri_handlers = 12U;
             sslCfg.httpd.lru_purge_enable = true;
             sslCfg.httpd.uri_match_fn     = httpd_uri_match_wildcard;
             sslCfg.port_secure            = (port == 80U) ? 443U : port;
@@ -449,7 +582,7 @@ bool Esp32HttpServerTransport::start(uint16_t port, const HttpTransportHandlers&
         cfg.task_priority    = app_config::HTTP_SERVER_TASK_PRIORITY;
         cfg.stack_size       = app_config::HTTP_SERVER_STACK_BYTES;
         cfg.max_open_sockets = app_config::HTTP_MAX_OPEN_SOCKETS;
-        cfg.max_uri_handlers = 10U;
+        cfg.max_uri_handlers = 12U;
         cfg.lru_purge_enable = true;
         cfg.uri_match_fn     = httpd_uri_match_wildcard;
 
@@ -473,6 +606,14 @@ bool Esp32HttpServerTransport::start(uint16_t port, const HttpTransportHandlers&
     wsUri.is_websocket = true;
 #endif
     httpd_register_uri_handler(server_, &wsUri);
+
+    // 1b. Register dedicated streaming firmware upload route before wildcard /api/v1*
+    httpd_uri_t fwUploadUri{};
+    fwUploadUri.uri      = "/api/v1/firmware/upload";
+    fwUploadUri.method   = HTTP_POST;
+    fwUploadUri.handler  = handleFirmwareUploadRequest;
+    fwUploadUri.user_ctx = this;
+    httpd_register_uri_handler(server_, &fwUploadUri);
 
     // 2. Register /api/v1* across supported HTTP methods
     const httpd_method_t methods[] = {HTTP_GET, HTTP_POST, HTTP_PUT, HTTP_PATCH, HTTP_DELETE,

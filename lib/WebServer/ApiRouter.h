@@ -23,7 +23,11 @@ namespace sensors { class SensorManager; }
 namespace config { class SensorConfigurationService; }
 namespace pump { class PumpController; }
 namespace safety { class SafetyManager; }
-namespace storage { class StorageManager; }
+namespace storage {
+class StorageManager;
+class FactoryResetManager;
+}
+namespace ota { class FirmwareUpdateManager; }
 namespace prediction { class PredictionEngine; }
 namespace network { class WiFiManager; }
 namespace timesvc { class TimeService; }
@@ -61,6 +65,8 @@ struct ApiServiceDeps {
     resources::ApplicationCoordinator*        appCoordinator;
     ble::BleManager*                          bleManager;
     maintenance::PredictiveMaintenanceEngine* maintenanceEngine;
+    ota::FirmwareUpdateManager*               firmwareUpdate;
+    storage::FactoryResetManager*             factoryReset;
 };
 
 // Centralized /api/v1 REST router, request validator & 41-endpoint dispatcher (Phase 9 Sec 5-22).
@@ -159,6 +165,15 @@ private:
     bool dispatchAuthAndUserRoutes(const char* sub, const ApiRequest& req, ApiResponse& resp);
     bool dispatchDiagnosticsAndMaintenanceRoutes(const char* sub, const ApiRequest& req,
                                                  ApiResponse& resp);
+    bool dispatchFirmwareAndSecurityRoutes(const char* sub, const ApiRequest& req,
+                                           ApiResponse& resp);
+public:
+    // Called by Esp32HttpServerTransport dedicated streaming handler for POST /api/v1/firmware/upload
+    bool handleStreamingFirmwareChunk(const security::RequestIdentity& id, size_t totalBytes,
+                                      const uint8_t* chunk, size_t chunkLen, bool isFirst,
+                                      bool isLast, uint16_t& outHttpStatus, char* outJson,
+                                      size_t outJsonCap);
+private:
     void handleGetAuthStatus(const ApiRequest& req, ApiResponse& resp);
     void handleGetAuthSetupStatus(const ApiRequest& req, ApiResponse& resp);
     void handlePostAuthSetup(const ApiRequest& req, ApiResponse& resp);

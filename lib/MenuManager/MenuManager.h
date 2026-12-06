@@ -26,6 +26,12 @@ class BleManager;
 namespace maintenance {
 class PredictiveMaintenanceEngine;
 }
+namespace ota {
+class FirmwareUpdateManager;
+}
+namespace storage {
+class FactoryResetManager;
+}
 namespace ui {
 
 enum class MenuView : uint8_t {
@@ -69,7 +75,10 @@ enum class MenuView : uint8_t {
     BLUETOOTH_STATUS,
     BLUETOOTH_PAIRING,
     // Phase 16 Predictive Maintenance & Advanced Diagnostics view (Section 47)
-    MAINTENANCE_STATUS
+    MAINTENANCE_STATUS,
+    // Phase 17 Firmware Update & Restricted Recovery views (Section 33)
+    FIRMWARE_STATUS,
+    RECOVERY_MODE
 };
 
 enum class PendingConfirmAction : uint8_t {
@@ -137,6 +146,13 @@ public:
         dirty_             = true;
     }
 
+    void attachFirmwareAndResetServices(ota::FirmwareUpdateManager* fwUpdate,
+                                        storage::FactoryResetManager* factoryReset = nullptr) {
+        firmwareUpdate_ = fwUpdate;
+        factoryReset_   = factoryReset;
+        dirty_          = true;
+    }
+
     display::ScreenId getId() const override { return display::ScreenId::HOME; }
     const char* getTitle() const override { return "TankView UI"; }
 
@@ -188,6 +204,8 @@ private:
     void renderBluetoothStatus(display::IGraphicalDisplay& display);
     void renderBluetoothPairing(display::IGraphicalDisplay& display);
     void renderMaintenanceStatus(display::IGraphicalDisplay& display);
+    void renderFirmwareStatus(display::IGraphicalDisplay& display);
+    void renderRecoveryMode(display::IGraphicalDisplay& display);
     uint8_t currentMenuItemCount() const;
 
     const sensors::SensorManager&       sensorManager_;
@@ -204,6 +222,8 @@ private:
     auth::PhysicalAuthorizationService* physicalAuth_;
     ble::BleManager*                    bleManager_;
     maintenance::PredictiveMaintenanceEngine* maintenanceEngine_;
+    ota::FirmwareUpdateManager*         firmwareUpdate_;
+    storage::FactoryResetManager*       factoryReset_;
 
     MenuView             view_;
     MenuView             returnView_;

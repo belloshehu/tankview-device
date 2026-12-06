@@ -141,7 +141,7 @@ for (const file of distFiles) {
 console.log('[TankView Build] Step 4/5: Writing asset-manifest.json...');
 const manifest = {
   product: 'TankView 2.0',
-  phase: 'Phase 12',
+  phase: 'Phase 17',
   builtAtUtc: new Date().toISOString(),
   partitionName: 'webui',
   partitionRawBytes: WEBUI_PARTITION_BYTES,

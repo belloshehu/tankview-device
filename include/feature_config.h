@@ -2,16 +2,33 @@
 #define TANKVIEW_FEATURE_CONFIG_H
 
 // ============================================================================
-// TankView 2.0 — Centralized Compile-Time Firmware Feature Configuration (Phase 14)
+// TankView 2.0 — Centralized Compile-Time Firmware Feature Configuration
 //
-// Confirmed ESP32 Hardware Constraints:
-//   - Physical Flash: 4,194,304 B (4 MiB) — app0/app1 OTA slots = 1,472 KiB each
+// Confirmed ESP32 Hardware Constraints (Phase 14+ / DEC-P15-01 Option A):
+//   - Physical Flash: 4,194,304 B (4 MiB) — app0/app1 OTA slots = 1,664 KiB each
 //   - PSRAM: 0 B (strictly NO PSRAM-dependent features or libraries)
 //
-// Compile-time flags (override via PlatformIO build_flags, e.g. -DENABLE_HISTORICAL_EXPORT=0)
-// genuinely exclude optional feature code paths from the compiled firmware binary.
+// Compile-time flags (override via PlatformIO build_flags) genuinely exclude
+// optional feature code paths and verbose debug logging from production builds.
 // Mandatory safety, sensor acquisition, and pump control can NEVER be disabled.
 // ============================================================================
+
+#ifndef TANKVIEW_PROD_BUILD
+#define TANKVIEW_PROD_BUILD 0
+#endif
+
+#ifndef TANKVIEW_STAGING_BUILD
+#define TANKVIEW_STAGING_BUILD 0
+#endif
+
+// Production log level: 0=OFF, 1=ERROR, 2=WARN, 3=INFO, 4=DEBUG
+#ifndef TANKVIEW_LOG_LEVEL
+#if TANKVIEW_PROD_BUILD
+#define TANKVIEW_LOG_LEVEL 2
+#else
+#define TANKVIEW_LOG_LEVEL 4
+#endif
+#endif
 
 // Implemented optional features (enabled by default in full LOCAL_WEB firmware)
 #ifndef ENABLE_WEB_SERVER
@@ -39,14 +56,14 @@
 #define ENABLE_BLE 1
 #endif
 
-// Future phase feature flags — MUST remain 0 until their respective phases are implemented
-
-#ifndef ENABLE_FIREBASE
-#define ENABLE_FIREBASE 0
+// Phase 17 Signed Dual-Slot OTA Firmware Updates
+#ifndef ENABLE_OTA
+#define ENABLE_OTA 1
 #endif
 
-#ifndef ENABLE_OTA
-#define ENABLE_OTA 0
+// Future Phase 19 Firebase cloud integration — MUST remain 0 during Phase 17
+#ifndef ENABLE_FIREBASE
+#define ENABLE_FIREBASE 0
 #endif
 
 // Compile-time dependency invariants

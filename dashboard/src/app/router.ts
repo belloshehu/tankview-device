@@ -22,6 +22,7 @@ export type RouteId =
   | 'settings-connectivity'
   | 'settings-users'
   | 'settings-storage'
+  | 'settings-firmware'
   | 'diagnostics'
   | 'preferences'
   | 'access-denied'
@@ -128,6 +129,13 @@ export const ROUTES: readonly RouteDefinition[] = [
     title: 'Storage & Config Backup',
     requiresAuth: true,
     anyPermission: ['SYSTEM_DIAGNOSTICS', 'SECURITY_CONFIGURE'],
+  },
+  {
+    id: 'settings-firmware',
+    path: '/settings/firmware',
+    title: 'Firmware & Security',
+    requiresAuth: true,
+    anyPermission: ['SECURITY_CONFIGURE', 'FIRMWARE_UPDATE', 'SYSTEM_DIAGNOSTICS'],
   },
   {
     id: 'diagnostics',

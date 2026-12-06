@@ -5,6 +5,8 @@
 
 #include "AuthenticationManager.h"
 #include "BleManager.h"
+#include "FactoryResetManager.h"
+#include "FirmwareUpdateManager.h"
 #include "PredictiveMaintenanceEngine.h"
 #include "app_config.h"
 #include "version.h"
@@ -18,6 +20,9 @@ const char* const kMainMenuItems[8] = {"Pump control", "Operating mode", "Sensor
                                        "Security",      "Exit"};
 const char* const kSecurityMenuItems[6] = {"Security status", "Auth setup",   "Pwd recovery",
                                            "Transfer owner",  "Revoke all",   "Back"};
+const char* const kSecurityMenuWithOta[9] = {"Security status", "Auth setup",     "Pwd recovery",
+                                             "Transfer owner",  "Revoke all",     "FW / OTA",
+                                             "Auth OTA upd",    "Auth reset",     "Back"};
 const char* const kConnectivityMenuItems[8] = {"Wi-Fi status",    "Start provision", "Reconnect",
                                                "Disable Wi-Fi",   "Enable Wi-Fi",    "Time sync",
                                                "Reset network",   "Back"};
@@ -80,6 +85,8 @@ MenuManager::MenuManager(const sensors::SensorManager& sensorManager,
       physicalAuth_(nullptr),
       bleManager_(nullptr),
       maintenanceEngine_(nullptr),
+      firmwareUpdate_(nullptr),
+      factoryReset_(nullptr),
       view_(MenuView::HOME),
       returnView_(MenuView::HOME),
       cursor_(0U),
@@ -152,7 +159,7 @@ uint8_t MenuManager::currentMenuItemCount() const {
         case MenuView::BLUETOOTH_MENU:
             return 7U;
         case MenuView::SECURITY_MENU:
-            return 6U;
+            return (firmwareUpdate_ != nullptr) ? 9U : 6U;
         case MenuView::PUMP_CONTROL:
             return 4U;
         case MenuView::OPERATING_MODE:
@@ -220,9 +227,19 @@ void MenuManager::executeConfirmedAction() {
             break;
         }
         case PendingConfirmAction::FACTORY_RESET: {
-            const config::ConfigServiceResult res = configService_.factoryReset();
-            setStatusBanner(res == config::ConfigServiceResult::OK ? "Defaults set" : "Reset err",
-                            nowMs);
+            if (factoryReset_ != nullptr) {
+                const storage::FactoryResetResult fr = factoryReset_->executeReset(
+                    storage::FactoryResetScope::RESET_FULL_FACTORY, nullptr, true, 0UL, "glcd");
+                setStatusBanner(fr.ok ? (fr.safetyLockoutPreserved ? "Reset (lock kept)"
+                                                                   : "Factory reset OK")
+                                      : "Reset denied",
+                                nowMs);
+            } else {
+                const config::ConfigServiceResult res = configService_.factoryReset();
+                setStatusBanner(res == config::ConfigServiceResult::OK ? "Defaults set"
+                                                                       : "Reset err",
+                                nowMs);
+            }
             navigateTo(MenuView::HOME);
             break;
         }
@@ -355,6 +372,22 @@ void MenuManager::handleMenuSelect() {
             } else if (cursor_ == 4U) {
                 openConfirmation(PendingConfirmAction::REVOKE_ALL_SESSIONS,
                                  MenuView::SECURITY_MENU, "Revoke all sess?");
+            } else if (firmwareUpdate_ != nullptr && cursor_ == 5U) {
+                navigateTo(firmwareUpdate_->getRecoveryStatus().active ? MenuView::RECOVERY_MODE
+                                                                       : MenuView::FIRMWARE_STATUS);
+            } else if (firmwareUpdate_ != nullptr && (cursor_ == 6U || cursor_ == 7U)) {
+                auth::PhysicalAuthorizationService* pa =
+                    (physicalAuth_ != nullptr)
+                        ? physicalAuth_
+                        : (authManager_ != nullptr ? &authManager_->getPhysicalAuth() : nullptr);
+                if (pa != nullptr) {
+                    pa->grantPhysicalAuthorization(
+                        cursor_ == 6U ? auth::PhysicalAuthOperation::PHYS_OP_FIRMWARE_UPDATE
+                                      : auth::PhysicalAuthOperation::PHYS_OP_FACTORY_RESET);
+                    navigateTo(MenuView::PHYSICAL_AUTH_PROMPT);
+                } else {
+                    setStatusBanner("Auth unavail", nowMs);
+                }
             } else {
                 navigateTo(MenuView::MAIN_MENU);
             }
@@ -713,7 +746,8 @@ display::DisplayNavAction MenuManager::onButtonEvent(const hal::ButtonEvent& eve
         view_ == MenuView::PROVISIONING_ACTIVE || view_ == MenuView::TIME_SYNC_STATUS ||
         view_ == MenuView::SECURITY_STATUS || view_ == MenuView::PHYSICAL_AUTH_PROMPT ||
         view_ == MenuView::BLUETOOTH_STATUS || view_ == MenuView::BLUETOOTH_PAIRING ||
-        view_ == MenuView::MAINTENANCE_STATUS) {
+        view_ == MenuView::MAINTENANCE_STATUS || view_ == MenuView::FIRMWARE_STATUS ||
+        view_ == MenuView::RECOVERY_MODE) {
         if (event.id == hal::ButtonId::SW1 && event.type == hal::ButtonEventType::SHORT_CLICK) {
             if (view_ == MenuView::HOME) {
                 navigateTo(MenuView::PUMP_STATUS);
@@ -753,14 +787,17 @@ display::DisplayNavAction MenuManager::onButtonEvent(const hal::ButtonEvent& eve
             if (view_ == MenuView::PUMP_SAFETY || view_ == MenuView::SYSTEM_HEALTH ||
                 view_ == MenuView::STATISTICS || view_ == MenuView::STORAGE_DIAGNOSTICS ||
                 view_ == MenuView::PREDICTIVE_OVERVIEW || view_ == MenuView::PREDICTIVE_DETAILS ||
-                view_ == MenuView::MAINTENANCE_STATUS) {
+                view_ == MenuView::MAINTENANCE_STATUS || view_ == MenuView::FIRMWARE_STATUS ||
+        view_ == MenuView::RECOVERY_MODE) {
                 navigateTo(MenuView::SAFETY_MENU);
             } else if (view_ == MenuView::CONNECTIVITY_STATUS ||
                        view_ == MenuView::PROVISIONING_ACTIVE ||
                        view_ == MenuView::TIME_SYNC_STATUS) {
                 navigateTo(MenuView::CONNECTIVITY_MENU);
             } else if (view_ == MenuView::SECURITY_STATUS ||
-                       view_ == MenuView::PHYSICAL_AUTH_PROMPT) {
+                       view_ == MenuView::PHYSICAL_AUTH_PROMPT ||
+                       view_ == MenuView::FIRMWARE_STATUS ||
+                       view_ == MenuView::RECOVERY_MODE) {
                 navigateTo(MenuView::SECURITY_MENU);
             } else if (view_ == MenuView::BLUETOOTH_STATUS ||
                        view_ == MenuView::BLUETOOTH_PAIRING) {
@@ -810,7 +847,10 @@ bool MenuManager::needsRedraw(hal::TimeMs nowMs) const {
     if (isCriticalAlertTakingPriority() && !alertDismissedForInspect_ &&
         (view_ == MenuView::HOME || view_ == MenuView::PUMP_STATUS ||
          view_ == MenuView::BLUETOOTH_MENU || view_ == MenuView::BLUETOOTH_STATUS ||
-         view_ == MenuView::BLUETOOTH_PAIRING || view_ == MenuView::MAINTENANCE_STATUS)) {
+         view_ == MenuView::BLUETOOTH_PAIRING || view_ == MenuView::MAINTENANCE_STATUS ||
+         view_ == MenuView::FIRMWARE_STATUS || view_ == MenuView::RECOVERY_MODE ||
+         view_ == MenuView::PROVISIONING_ACTIVE || view_ == MenuView::SECURITY_STATUS ||
+         view_ == MenuView::PHYSICAL_AUTH_PROMPT)) {
         return true;
     }
     if (view_ == MenuView::HOME || view_ == MenuView::PUMP_STATUS ||
@@ -1320,11 +1360,14 @@ void MenuManager::render(display::IGraphicalDisplay& display, hal::TimeMs nowMs)
         lastAnimMs_ = nowMs;
     }
 
-    // Critical fault alert preempts ordinary monitoring screens (Section 24).
+    // Critical fault alert preempts ordinary monitoring, update & security screens (Sec 24 & 33).
     if (isCriticalAlertTakingPriority() && !alertDismissedForInspect_ &&
         (view_ == MenuView::HOME || view_ == MenuView::PUMP_STATUS ||
          view_ == MenuView::BLUETOOTH_MENU || view_ == MenuView::BLUETOOTH_STATUS ||
-         view_ == MenuView::BLUETOOTH_PAIRING || view_ == MenuView::MAINTENANCE_STATUS)) {
+         view_ == MenuView::BLUETOOTH_PAIRING || view_ == MenuView::MAINTENANCE_STATUS ||
+         view_ == MenuView::FIRMWARE_STATUS || view_ == MenuView::RECOVERY_MODE ||
+         view_ == MenuView::PROVISIONING_ACTIVE || view_ == MenuView::SECURITY_STATUS ||
+         view_ == MenuView::PHYSICAL_AUTH_PROMPT)) {
         view_ = MenuView::CRITICAL_FAULT_ALERT;
     } else if (!isCriticalAlertTakingPriority() && view_ == MenuView::CRITICAL_FAULT_ALERT) {
         alertDismissedForInspect_ = false;
@@ -1358,7 +1401,11 @@ void MenuManager::render(display::IGraphicalDisplay& display, hal::TimeMs nowMs)
             renderBluetoothPairing(display);
             break;
         case MenuView::SECURITY_MENU:
-            renderListMenu(display, "Security", kSecurityMenuItems, 6U);
+            if (firmwareUpdate_ != nullptr) {
+                renderListMenu(display, "Security", kSecurityMenuWithOta, 9U);
+            } else {
+                renderListMenu(display, "Security", kSecurityMenuItems, 6U);
+            }
             break;
         case MenuView::SECURITY_STATUS:
             renderSecurityStatus(display);
@@ -1449,6 +1496,12 @@ void MenuManager::render(display::IGraphicalDisplay& display, hal::TimeMs nowMs)
             break;
         case MenuView::MAINTENANCE_STATUS:
             renderMaintenanceStatus(display);
+            break;
+        case MenuView::FIRMWARE_STATUS:
+            renderFirmwareStatus(display);
+            break;
+        case MenuView::RECOVERY_MODE:
+            renderRecoveryMode(display);
             break;
         case MenuView::ACTIVE_FAULTS:
             renderActiveFaults(display);
@@ -1859,6 +1912,57 @@ void MenuManager::renderMaintenanceStatus(display::IGraphicalDisplay& display) {
              static_cast<unsigned long>(s.eligibleSessionsCount));
     display.drawText(2, 51, line);
     display.drawText(2, 62, "SW1:Home  SW2L:Back");
+}
+
+void MenuManager::renderFirmwareStatus(display::IGraphicalDisplay& display) {
+    display.setDrawColor(display::DisplayColor::ON);
+    display.setFont(display::DisplayFont::MEDIUM);
+    display.drawText(2, 9, "Firmware / OTA");
+    display.drawLine(0, 11, 127, 11);
+
+    display.setFont(display::DisplayFont::SMALL);
+    char line[28];
+    snprintf(line, sizeof(line), "Ver:%s %s", FW_VERSION_STRING, FW_RELEASE_CHANNEL);
+    display.drawText(2, 21, line);
+
+    if (firmwareUpdate_ == nullptr) {
+        display.drawText(2, 34, "OTA unattached");
+        display.drawText(2, 62, "SW2L:Back");
+        return;
+    }
+    const ota::FirmwareUpdateStatus st = firmwareUpdate_->getStatus();
+    snprintf(line, sizeof(line), "St:%.14s %u%%", ota::otaStateToStr(st.state),
+             static_cast<unsigned>(st.progressPercent));
+    display.drawText(2, 31, line);
+
+    snprintf(line, sizeof(line), "Slot:%s->%s %s", st.runningSlot, st.targetSlot,
+             st.rollbackSupported ? "RB" : "NO");
+    display.drawText(2, 41, line);
+
+    snprintf(line, sizeof(line), "%.24s", st.lastResultMessage);
+    display.drawText(2, 51, line);
+    display.drawText(2, 62, "SW1:Home  SW2L:Back");
+}
+
+void MenuManager::renderRecoveryMode(display::IGraphicalDisplay& display) {
+    display.setDrawColor(display::DisplayColor::ON);
+    display.setFont(display::DisplayFont::MEDIUM);
+    display.drawText(2, 9, "RECOVERY MODE");
+    display.drawLine(0, 11, 127, 11);
+
+    display.setFont(display::DisplayFont::SMALL);
+    display.drawText(2, 21, "Pump LOCKED OFF");
+    if (firmwareUpdate_ != nullptr) {
+        const ota::RecoveryModeStatus r = firmwareUpdate_->getRecoveryStatus();
+        char line[28];
+        snprintf(line, sizeof(line), "Why:%.18s", ota::recoveryReasonToStr(r.reason));
+        display.drawText(2, 32, line);
+        snprintf(line, sizeof(line), "BootFails:%u",
+                 static_cast<unsigned>(r.consecutiveBootFailures));
+        display.drawText(2, 43, line);
+    }
+    display.drawText(2, 53, "Phys auth / USB recov");
+    display.drawText(2, 63, "SW2L:Security Menu");
 }
 
 }  // namespace ui

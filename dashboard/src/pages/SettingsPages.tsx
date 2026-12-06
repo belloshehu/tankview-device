@@ -140,6 +140,13 @@ export function SettingsHubPage(): JSX.Element {
       icon: <HardDrive size={18} />,
       perms: ['SYSTEM_DIAGNOSTICS', 'SECURITY_CONFIGURE'] as const,
     },
+    {
+      path: '/settings/firmware',
+      title: 'Firmware & Security',
+      desc: 'Signed dual-slot OTA updates, rollback, security posture, and scoped factory reset.',
+      icon: <ShieldCheck size={18} />,
+      perms: ['SECURITY_CONFIGURE', 'FIRMWARE_UPDATE', 'SYSTEM_DIAGNOSTICS'] as const,
+    },
   ];
 
   const visible = sections.filter((s) => hasAnyPermission(s.perms));

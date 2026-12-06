@@ -26,3 +26,12 @@
 
 > [!IMPORTANT]
 > The MAC address, `deviceId`, `hostname`, and `apSsid` are broadcast openly on Wi-Fi beacons, ARP, DHCP, and mDNS. They are **never** used as authentication tokens, session keys, or password seeds. All provisioning passwords and session tokens are generated exclusively from hardware CSPRNG (`esp_fill_random()`).
+
+
+---
+
+## Phase 17 Consolidation: Manufacturing Identity & Cloud Readiness (2026-12-05)
+
+- Extended `DeviceIdentityInfo` (`lib/DeviceIdentity/DeviceIdentity.{h,cpp}`) with `productModel`, `serialNumber` (immutable NVS `tv_mfg/serial`, preserved across all factory resets), `manufacturingBatch` (`tv_mfg/batch`), `buildId`, `gitCommit`, `releaseChannel`, `securityVersion`, `configSchemaVersion`, `storageSchemaVersion`, and `bleProtocolVersion`.
+- Separated public hardware identity (`deviceId` / MAC / `serialNumber` — **never** used as authentication secrets) from future Phase 19 cloud binding via `CloudIdentityReadiness` (`claimed`, `claimEpoch`, `cloudRegistrationId` empty until claimed, `attestationFingerprint`).
+- Ownership transfer and full factory reset call `DeviceIdentityService::clearCloudClaim(&gKvStore)`, advancing `claimEpoch` cleanly without implementing Firebase registration in Phase 17.

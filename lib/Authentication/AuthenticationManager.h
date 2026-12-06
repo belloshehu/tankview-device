@@ -231,6 +231,20 @@ public:
                                         SessionAuthMethod method, const char* clientIp,
                                         const char* existingSessionToRotate = nullptr);
 
+    // BLE-scoped login for links already encrypted with LE Secure Connections + MITM
+    // (decouples BLE auth from HTTP tv_tls provisioning while preserving PBKDF2, rate limits & audit).
+    AuthOutcome authenticateCredentialsForBle(const char* username, const char* password,
+                                              const char* peerId,
+                                              const char* existingSessionToRotate = nullptr);
+
+    // Optional hook invoked during transferOwnership() to wipe Wi-Fi creds, rotate AP secret,
+    // clear BLE bonds, clear TLS cert/key, and increment cloud claim epoch.
+    using OwnershipCleanupCallback = void (*)(void* ctx);
+    void setOwnershipCleanupCallback(OwnershipCleanupCallback cb, void* ctx) {
+        ownershipCleanupCb_  = cb;
+        ownershipCleanupCtx_ = ctx;
+    }
+
     AuthOutcome logoutSession(const char* sessionId, const char* sourceIf = "rest");
 
     AuthOutcome changeOwnPassword(uint32_t userId, const char* currentSessionId,
@@ -314,6 +328,8 @@ private:
     char                          deviceId_[32];
     char                          allowedHost_[48];
     bool                          requirePhysForSetup_;
+    OwnershipCleanupCallback      ownershipCleanupCb_;
+    void*                         ownershipCleanupCtx_;
     PasswordHashRecord            dummyHash_;
 
     // Core 0 bounded single-concurrency PBKDF2 worker queue

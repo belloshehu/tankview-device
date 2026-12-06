@@ -28,7 +28,13 @@ enum class SecurityAuditEventType : uint8_t {
     AUDIT_UNAUTHORIZED_WS,
     AUDIT_PHYSICAL_AUTH,
     AUDIT_OWNERSHIP_TRANSFER,
-    AUDIT_CREDENTIAL_CORRUPTION
+    AUDIT_CREDENTIAL_CORRUPTION,
+    AUDIT_FIRMWARE_UPDATE,
+    AUDIT_FIRMWARE_ROLLBACK,
+    AUDIT_FIRMWARE_DOWNGRADE_BLOCKED,
+    AUDIT_FACTORY_RESET,
+    AUDIT_RECOVERY_MODE,
+    AUDIT_TLS_CONFIGURED
 };
 
 inline const char* securityAuditTypeToStr(SecurityAuditEventType t) {
@@ -63,6 +69,18 @@ inline const char* securityAuditTypeToStr(SecurityAuditEventType t) {
             return "PHYSICAL_AUTH";
         case SecurityAuditEventType::AUDIT_OWNERSHIP_TRANSFER:
             return "OWNERSHIP_TRANSFER";
+        case SecurityAuditEventType::AUDIT_FIRMWARE_UPDATE:
+            return "FIRMWARE_UPDATE";
+        case SecurityAuditEventType::AUDIT_FIRMWARE_ROLLBACK:
+            return "FIRMWARE_ROLLBACK";
+        case SecurityAuditEventType::AUDIT_FIRMWARE_DOWNGRADE_BLOCKED:
+            return "FIRMWARE_DOWNGRADE_BLOCKED";
+        case SecurityAuditEventType::AUDIT_FACTORY_RESET:
+            return "FACTORY_RESET";
+        case SecurityAuditEventType::AUDIT_RECOVERY_MODE:
+            return "RECOVERY_MODE";
+        case SecurityAuditEventType::AUDIT_TLS_CONFIGURED:
+            return "TLS_CONFIGURED";
         case SecurityAuditEventType::AUDIT_CREDENTIAL_CORRUPTION:
         default:
             return "CREDENTIAL_CORRUPTION";

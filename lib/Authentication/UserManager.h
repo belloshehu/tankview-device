@@ -52,6 +52,7 @@ public:
     UserOpStatus createUser(const char* username, const char* displayName, UserRole role,
                             const PasswordHashRecord& hash, uint32_t bootId, uint64_t epochSec,
                             uint32_t serviceGrantTtlSec, uint32_t& outUserId);
+    UserOpStatus updateUsername(uint32_t userId, const char* newUsername);
     UserOpStatus updateDisplayName(uint32_t userId, const char* displayName);
     UserOpStatus setAccountStatus(uint32_t userId, AccountStatus newStatus);
     UserOpStatus changeRole(uint32_t userId, UserRole newRole);

@@ -28,7 +28,7 @@ public:
     bool start(uint16_t port, const HttpTransportHandlers& handlers) override;
     void stop() override;
     bool isRunning() const override { return running_; }
-    bool isTlsActive() const { return tlsActive_; }
+    bool isTlsActive() const override { return tlsActive_; }
     uint32_t getHttpRequestCount() const override { return httpRequests_; }
 
     // Phase 10: attach NVS & TransportSecurityManager for per-device cert+key HTTPS startup
@@ -40,6 +40,18 @@ public:
     bool sendWsTextFrame(int clientFd, const char* payload, size_t len) override;
     void closeWsClient(int clientFd) override;
 
+    // Phase 17: Dedicated streaming firmware upload handler for POST /api/v1/firmware/upload
+    // Streams fixed 2 KiB chunks directly to FirmwareUpdateManager without buffering image in RAM.
+    using FirmwareUploadStreamFn = bool (*)(void* ctx, const security::RequestIdentity& id,
+                                            size_t totalBytes, const uint8_t* chunk,
+                                            size_t chunkLen, bool isFirst, bool isLast,
+                                            uint16_t& outHttpStatus, char* outJson,
+                                            size_t outJsonCap);
+    void setFirmwareUploadHandler(FirmwareUploadStreamFn fn, void* ctx) {
+        fwUploadFn_  = fn;
+        fwUploadCtx_ = ctx;
+    }
+
 private:
     bool                            running_;
     bool                            tlsActive_;
@@ -48,6 +60,8 @@ private:
     HttpTransportHandlers           handlers_;
     storage::IKeyValueStore*        tlsKv_;
     auth::TransportSecurityManager* transportSec_;
+    FirmwareUploadStreamFn          fwUploadFn_;
+    void*                           fwUploadCtx_;
 
 #ifdef ARDUINO
     // Lifecycle-owned buffers allocated once in start() and freed in stop() so they do not
@@ -63,6 +77,7 @@ private:
 
     httpd_handle_t        server_;
     static esp_err_t handleApiRequest(httpd_req_t* req);
+    static esp_err_t handleFirmwareUploadRequest(httpd_req_t* req);
     static esp_err_t handleStaticRequest(httpd_req_t* req);
     static esp_err_t handleWsRequest(httpd_req_t* req);
     static void extractIdentity(httpd_req_t* req, uint32_t seq, security::RequestIdentity& outId);

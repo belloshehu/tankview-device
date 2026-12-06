@@ -60,7 +60,8 @@ public:
     // Application-layer authentication (requires encrypted link; NEVER reuses browser cookies)
     bool generateChallenge(uint16_t connHandle, uint8_t outNonce[16], BleErrorCode& outErr);
     BleErrorCode authenticateUser(uint16_t connHandle, const char* username, const char* password,
-                                  BleSessionState& outSession);
+                                  BleSessionState& outSession,
+                                  const uint8_t* optionalChallengeEcho = nullptr);
     void logoutCurrentSession(const char* reason = "ble_logout");
 
     // Authorization & monotonic expiry checks (works 100% offline without NTP)

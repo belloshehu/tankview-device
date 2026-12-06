@@ -214,7 +214,8 @@ bool BleSecurityManager::generateChallenge(uint16_t connHandle, uint8_t outNonce
 
 BleErrorCode BleSecurityManager::authenticateUser(uint16_t connHandle, const char* username,
                                                   const char* password,
-                                                  BleSessionState& outSession) {
+                                                  BleSessionState& outSession,
+                                                  const uint8_t* optionalChallengeEcho) {
     memset(&outSession, 0, sizeof(outSession));
     if (!connected_ || connHandle != activeConnHandle_ || !linkEncrypted_ || !linkLeSecure_) {
         ++authFailures_;
@@ -224,15 +225,31 @@ BleErrorCode BleSecurityManager::authenticateUser(uint16_t connHandle, const cha
         ++authFailures_;
         return BleErrorCode::ERR_INVALID_CREDENTIALS;
     }
+    // Replay protection: if a challenge nonce was issued, enforce freshness (and verify echo if supplied).
+    if (challengeIssued_) {
+        if (clock_.millis() >= challengeExpiresAtMs_) {
+            challengeIssued_ = false;
+            auth::CryptoRng::secureZero(challengeNonce_, sizeof(challengeNonce_));
+            ++authFailures_;
+            return BleErrorCode::ERR_INVALID_CREDENTIALS;
+        }
+        if (optionalChallengeEcho != nullptr &&
+            !auth::CryptoRng::constantTimeEqual(optionalChallengeEcho, challengeNonce_, 16U)) {
+            ++authFailures_;
+            return BleErrorCode::ERR_INVALID_CREDENTIALS;
+        }
+    } else if (optionalChallengeEcho != nullptr) {
+        ++authFailures_;
+        return BleErrorCode::ERR_INVALID_CREDENTIALS;
+    }
 
     char peerId[20];
     formatPeerId(activePeerAddr_, peerId, sizeof(peerId));
 
-    // Reuse authoritative Phase 10 AuthenticationManager (PBKDF2 + rate limiter + audit)
-    // Uses SESS_BEARER_API (never browser cookies!) and zeros ephemeral raw tokens immediately.
-    auth::AuthOutcome outcome = authManager_->authenticateCredentials(
-        username, password, auth::SessionAuthMethod::SESS_BEARER_API, peerId,
-        session_.active ? session_.sessionId : nullptr);
+    // Reuse authoritative Phase 10 AuthenticationManager (PBKDF2 + rate limiter + audit) via
+    // BLE-scoped entrypoint so LESC+MITM encrypted BLE works even when HTTP tv_tls is unprovisioned.
+    auth::AuthOutcome outcome = authManager_->authenticateCredentialsForBle(
+        username, password, peerId, session_.active ? session_.sessionId : nullptr);
 
     auth::CryptoRng::secureZero(outcome.rawTokenHex, sizeof(outcome.rawTokenHex));
     auth::CryptoRng::secureZero(outcome.csrfTokenHex, sizeof(outcome.csrfTokenHex));

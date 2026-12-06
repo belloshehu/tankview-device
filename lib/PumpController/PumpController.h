@@ -46,6 +46,18 @@ public:
     bool exitConfigurationPending(const PumpConfiguration& newPumpConfig, uint32_t newRevision,
                                   bool configValid);
 
+    // Phase 17 maintenance/OTA/recovery inhibit: cancels pending starts, safely deactivates relay
+    // without creating a false E-stop lockout, preserves any pre-existing lockout, never auto-starts.
+    bool enterMaintenanceInhibit(const char* reason = "firmware_update") {
+        return enterConfigurationPending(reason);
+    }
+    bool exitMaintenanceInhibit() {
+        return exitConfigurationPending(config_, configRevision_, configValid_);
+    }
+    bool isMaintenanceInhibited() const {
+        return state_ == PumpState::CONFIGURATION_PENDING;
+    }
+
     // Future Phase 7 advisory hook (remains disabled / NOT_READY during Phase 4).
     void attachPredictionAdvisor(const IPredictionAdvisor* advisor) { predictionAdvisor_ = advisor; }
 
