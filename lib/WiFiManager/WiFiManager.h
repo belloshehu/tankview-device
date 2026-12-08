@@ -41,6 +41,7 @@ public:
     // Provisioning coordination helpers (used by ProvisioningManager)
     bool enterProvisioningAp(const char* wpa2Password);
     bool exitProvisioningAp(bool preserveConnectedSta);
+    bool enableLocalAccessPointMode();
     bool beginCandidateStaTest(const char* ssid, const char* password);
     bool commitCandidateCredentials(const char* ssid, const char* password);
     void abortCandidateStaTest();

@@ -495,15 +495,22 @@ esp_err_t Esp32HttpServerTransport::handleWsRequest(httpd_req_t* req) {
         return ESP_OK;
     }
 
-    uint8_t* msgBuf = reinterpret_cast<uint8_t*>(self->reqBodyBuf_);
-    pkt.payload     = msgBuf;
-    if (pkt.len > 0U && msgBuf != nullptr && httpd_ws_recv_frame(req, &pkt, pkt.len) == ESP_OK) {
-        msgBuf[pkt.len] = '\0';
-        if (pkt.type == HTTPD_WS_TYPE_TEXT) {
-            self->handlers_.wsManager->handleIncomingText(
-                fd, reinterpret_cast<const char*>(msgBuf), pkt.len,
-                self->handlers_.telemetryService->getSnapshot());
+    // Phase 18 HW-DEF-09: Transient RX buffer for incoming WS frames (reqBodyBuf_ is no longer pre-allocated).
+    if (pkt.len > 0U) {
+        auto* msgBuf = static_cast<uint8_t*>(malloc(pkt.len + 1U));
+        if (msgBuf == nullptr) {
+            return ESP_OK;
         }
+        pkt.payload = msgBuf;
+        if (httpd_ws_recv_frame(req, &pkt, pkt.len) == ESP_OK) {
+            msgBuf[pkt.len] = '\0';
+            if (pkt.type == HTTPD_WS_TYPE_TEXT) {
+                self->handlers_.wsManager->handleIncomingText(
+                    fd, reinterpret_cast<const char*>(msgBuf), pkt.len,
+                    self->handlers_.telemetryService->getSnapshot());
+            }
+        }
+        free(msgBuf);
     }
     return ESP_OK;
 #else

@@ -66,6 +66,7 @@ public:
                                                 const char* password);
     ProvisioningRequestStatus triggerScan(const char* token);
     ProvisioningRequestStatus cancelProvisioning(const char* token);
+    ProvisioningRequestStatus switchToLocalApDashboard(const char* token);
     ProvisioningRequestStatus requestNetworkReset(const char* token, bool confirmed);
 
     bool isActive() const { return session_.isActive(); }

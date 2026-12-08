@@ -119,7 +119,7 @@ constexpr size_t      PRED_TIME_BUCKETS_PER_DAY       = 24U;
 // Phase 7 ESP32 Dual-Core FreeRTOS Task Configuration (4-task approved layout)
 constexpr uint32_t    TASK_CONTROL_STACK_BYTES        = 4096UL;
 constexpr uint32_t    TASK_PREDICTION_STACK_BYTES     = 3584UL;
-constexpr uint32_t    TASK_STORAGE_STACK_BYTES        = 3584UL;  // Hosts consolidated Storage+Prediction in Phase 18
+constexpr uint32_t    TASK_STORAGE_STACK_BYTES        = 5120UL;  // Hosts consolidated Storage+Prediction in Phase 18 (HW-DEF-07)
 constexpr uint32_t    TASK_DISPLAY_STACK_BYTES        = 3584UL;
 constexpr uint8_t     TASK_CONTROL_PRIORITY           = 4U;
 constexpr uint8_t     TASK_PREDICTION_PRIORITY        = 2U;

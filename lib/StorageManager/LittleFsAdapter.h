@@ -6,6 +6,8 @@
 #include "IFileSystem.h"
 #include "app_config.h"
 
+#include <LittleFS.h>
+
 namespace tankview {
 namespace storage {
 
@@ -42,11 +44,12 @@ public:
     uint32_t getBytesWritten() const override { return bytesWritten_; }
 
 private:
-    const char* mountPoint_;
-    const char* partitionLabel_;
-    bool        mounted_;
-    uint32_t    writeCount_;
-    uint32_t    bytesWritten_;
+    const char*           mountPoint_;
+    const char*           partitionLabel_;
+    mutable fs::LittleFSFS fs_;  // Dedicated instance per partition (HW-DEF-08)
+    bool                  mounted_;
+    uint32_t              writeCount_;
+    uint32_t              bytesWritten_;
 };
 
 }  // namespace storage

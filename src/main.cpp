@@ -1012,7 +1012,16 @@ void controlSafetyTaskStep(void * /*ctx*/) {
 // CORE 0 — PredictionTask (Priority 2, 1000 ms + Event Notify)
 // ============================================================================
 void predictionTaskStep(void * /*ctx*/) {
-  ControlStateSnapshot cSnap{};
+  // Core 0 single-threaded: one-time heap buffer avoids both .dram0.bss bloat and stack overflow (HW-DEF-07)
+  static ControlStateSnapshot *sSnap = nullptr;
+  if (sSnap == nullptr) {
+    sSnap = static_cast<ControlStateSnapshot *>(calloc(1U, sizeof(ControlStateSnapshot)));
+    if (sSnap == nullptr) {
+      return;
+    }
+  }
+  ControlStateSnapshot &cSnap = *sSnap;
+  cSnap = ControlStateSnapshot{};
   if (!gInterCoreHub.readControlSnapshot(cSnap)) {
     return;
   }
@@ -1054,38 +1063,40 @@ void predictionTaskStep(void * /*ctx*/) {
 // ============================================================================
 void storageTaskStep(void * /*ctx*/) {
   static uint8_t sPredDivider = 0U;
-  StorageWorkItem wi{};
-  uint8_t drained = 0U;
-  while (drained < 8U && gInterCoreHub.dequeueStorageWork(wi)) {
-    ++drained;
-    switch (wi.type) {
-    case StorageWorkType::WATER_LEVEL:
-      gStorageManager.enqueueWaterLevel(wi.waterLevel, wi.configRevision,
-                                        wi.simulated);
-      break;
-    case StorageWorkType::FLOAT_TRANSITION:
-      gStorageManager.enqueueFloatTransition(
-          wi.floatTransition, wi.configRevision, wi.calibrationRevision,
-          wi.simulated);
-      break;
-    case StorageWorkType::PUMP_SESSION:
-      gStorageManager.finalizeDurablePumpSession(wi.pumpSession);
-      break;
-    case StorageWorkType::CONSUMPTION_OBS:
-      gStorageManager.enqueueConsumptionObservation(
-          wi.consumptionObs, wi.configRevision, wi.calibrationRevision,
-          wi.simulated);
-      break;
-    case StorageWorkType::MODEL_CHECKPOINT:
-      gPredictionEngine.persistModelsIfDirty(false);
-      break;
-    case StorageWorkType::RESET_LEARNED_MODELS:
-      gPredictionEngine.resetLearnedModels(
-          ModelInvalidationReason::MANUAL_RESET);
-      break;
-    case StorageWorkType::NONE:
-    default:
-      break;
+  {
+    StorageWorkItem wi{};
+    uint8_t drained = 0U;
+    while (drained < 8U && gInterCoreHub.dequeueStorageWork(wi)) {
+      ++drained;
+      switch (wi.type) {
+      case StorageWorkType::WATER_LEVEL:
+        gStorageManager.enqueueWaterLevel(wi.waterLevel, wi.configRevision,
+                                          wi.simulated);
+        break;
+      case StorageWorkType::FLOAT_TRANSITION:
+        gStorageManager.enqueueFloatTransition(
+            wi.floatTransition, wi.configRevision, wi.calibrationRevision,
+            wi.simulated);
+        break;
+      case StorageWorkType::PUMP_SESSION:
+        gStorageManager.finalizeDurablePumpSession(wi.pumpSession);
+        break;
+      case StorageWorkType::CONSUMPTION_OBS:
+        gStorageManager.enqueueConsumptionObservation(
+            wi.consumptionObs, wi.configRevision, wi.calibrationRevision,
+            wi.simulated);
+        break;
+      case StorageWorkType::MODEL_CHECKPOINT:
+        gPredictionEngine.persistModelsIfDirty(false);
+        break;
+      case StorageWorkType::RESET_LEARNED_MODELS:
+        gPredictionEngine.resetLearnedModels(
+            ModelInvalidationReason::MANUAL_RESET);
+        break;
+      case StorageWorkType::NONE:
+      default:
+        break;
+      }
     }
   }
 

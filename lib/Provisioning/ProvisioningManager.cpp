@@ -166,6 +166,28 @@ ProvisioningRequestStatus ProvisioningManager::cancelProvisioning(const char* to
     return ProvisioningRequestStatus::REQ_OK;
 }
 
+ProvisioningRequestStatus ProvisioningManager::switchToLocalApDashboard(const char* token) {
+    if (!session_.isActive()) {
+        return ProvisioningRequestStatus::REQ_NOT_ACTIVE;
+    }
+    bool rateLimited = false;
+    if (!session_.validateAuthorizedRequest(token, clock_.millis(), rateLimited)) {
+        return rateLimited ? ProvisioningRequestStatus::REQ_RATE_LIMITED
+                           : ProvisioningRequestStatus::REQ_UNAUTHORIZED;
+    }
+    if (!wifi_.enableLocalAccessPointMode()) {
+        return ProvisioningRequestStatus::REQ_FAILED;
+    }
+    // End provisioning session while keeping SoftAP alive so WebServerManager takes over 192.168.4.1
+    session_.end();
+    stage_         = ProvisioningStage::PROV_INACTIVE;
+    graceExitAtMs_ = 0UL;
+    memset(activeApPassword_, 0, sizeof(activeApPassword_));
+    memset(pendingSsid_, 0, sizeof(pendingSsid_));
+    memset(pendingPassword_, 0, sizeof(pendingPassword_));
+    return ProvisioningRequestStatus::REQ_OK;
+}
+
 ProvisioningRequestStatus ProvisioningManager::requestNetworkReset(const char* token,
                                                                    bool confirmed) {
     if (!session_.isActive()) {

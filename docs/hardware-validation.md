@@ -57,3 +57,26 @@ Execute unattended using [scripts/hw_soak_logger.py](file:///c:/Users/user/Deskt
 - **Control Loop Timing (`ControlSafety MaxUs`)**: `< 10,000 µs` (`25 ms` period, **`0` missed deadlines**).
 - **Software Shutdown Response Time**: `< 100 ms` from fault / `CHORD_SW1_SW2` trigger to `GPIO25` LOW.
 - **Network Reconnection**: 100% recovery across scheduled router power-cycles during the 72-hour window.
+
+---
+
+## 3. Physical Silicon Flash & Bring-Up Verification (`esp32dev_prod_wifi`, `TV-035DEC`, `COM3`)
+
+**Date**: 2026-12-08 | **Chip**: `ESP32-D0WD-V3 rev 3.1` | **MAC**: `70:4b:ca:03:5d:ec` | **Firmware**: `v2.0.0-p18` (`esp32dev_prod_wifi`, `1,336,160 B`, `78.42%` of `app0`)
+
+### Physical Defects Discovered & Resolved During Flash Bring-Up
+| Defect ID | Symptom on Silicon | Root Cause | Resolution & Verification |
+|---|---|---|---|
+| **`HW-DEF-06`** | Bootloader `rst:0x3 (SW_RESET)` bootloop + `uploadfs` wrote `webui` to `datafs` (`0x390000`) | PlatformIO's built-in Arduino-ESP32 `upload` hardcodes `boot_app0.bin` @ `0x0E000` (inside `nvs`) and `firmware.bin` @ `0x10000` (instead of `app0` @ `0x20000`), and `uploadfs` targets the last `spiffs` partition (`datafs`) | Created [scripts/flash_device.ps1](../scripts/flash_device.ps1) flashing exact `partitions/tankview_4mb.csv` offsets (`0x1000`, `0x8000`, `0x11000`, `0x20000`, `0x360000`) via `esptool.py` + `mklittlefs` (`196,608 B`) — **`[PHYSICAL HARDWARE]` PASS** |
+| **`HW-DEF-07`** | `Core 0 panic'ed: Stack canary watchpoint triggered (Storage)` on first 1 Hz prediction tick | Consolidated `StoragePrediction` task (`3,584 B` stack) allocated `ControlStateSnapshot` + `StorageWorkItem` + `PersistedPumpSession[8]` + `PersistedConsumptionObservation[8]` + `snprintf` simultaneously (`~3,936 B`) | Moved `cSnap` & `wi` to single-threaded `static` in `src/main.cpp`, scoped `sessBuf`/`obsBuf` non-overlapping in `PredictionEngine.cpp`, and raised `TASK_STORAGE_STACK_BYTES` to `5,120 B` (net `-2,048 B` vs two separate tasks) — **`[PHYSICAL HARDWARE]` PASS (`0` panics)** |
+| **`HW-DEF-08`** | `datafs` and `webui` both reported `155,648/196,608 B` and history reads targeted `/webui/history/...` | `LittleFsAdapter` shared the global Arduino `LittleFS` singleton, so mounting `webui` replaced `datafs`'s VFS mount | Added a dedicated `mutable fs::LittleFSFS fs_` member per `LittleFsAdapter` instance — **`[PHYSICAL HARDWARE]` PASS (`datafs=233472/393216B`, `webui=155648/196608B index=OK`)** |
+| **`HW-DEF-09`** | Incoming WebSocket text frames (`subscribe`/`ping`) silently dropped after transient HTTP buffer refactor | `Esp32HttpServerTransport::handleWsRequest()` read `self->reqBodyBuf_` (`nullptr`) | Replaced with transient per-frame `malloc(pkt.len + 1U)` bounded by `WS_MAX_MESSAGE_BYTES` in `Esp32HttpServerTransport.cpp` — **`[COMPILE-TIME]` PASS** |
+| **AP/UI UX** | Connecting to `TankView-035DEC` during provisioning gave `404` on deep paths and no offline dashboard option | `CaptivePortal` lacked catch-all 404 redirect & Local AP handoff; `StaticFileServer` lacked SPA fallback | Added `HTTPD_404_NOT_FOUND` -> `http://192.168.4.1/` redirect, on-demand Wi-Fi scan, token-protected `/api/prov/local-ap` (`ACCESS_POINT` handoff), and SPA `/index.html.gz` fallback — **SPA `/settings` `200 OK` `[PHYSICAL HARDWARE]` PASS** |
+
+### Measured `esp32dev_prod_wifi` Silicon & Live HTTPS Telemetry (`[PHYSICAL HARDWARE]`)
+- **Firmware & Memory**: `SketchBin = 1,338,064 B` (`78.53%` of `app0`, `357.3 KiB` free), static DRAM `96,292 B` (`29.4%`), boot `FreeHeap = 111,504 B`, **live HTTPS (`443`) + STA idle `FreeHeap = 103,720 B` (`MinFreeHeap = 103,680 B`, `LargestBlock = 102,388 B`, `Frag = 1.3%`)**, `PSRAM = 0 B`.
+- **Dual LittleFS Isolation**: `datafs (0x390000) = MOUNTED 233,472/393,216 B` | `webui (0x360000) = MOUNTED 155,648/196,608 B index=OK` (`PROD_LITE` `91.01 KiB` staged).
+- **Live HTTPS (`https://192.168.0.2`, `MTN_4G_854DDB`, cert `fp=2c6b95419144b072`, `sn=TV2-SN-20260001`)**:
+  - `GET /` (`200 OK`, `576 B`, `CSP=YES`, gzip), `GET /settings` (`200 OK`, SPA fallback), `/favicon.png` (`200`, `4,173 B`), `/theme-init.js` (`200`, `382 B` gz), `/a/i--mFEMJ.js` (`200`, `51,299 B` gz), `/a/DufssY.css` (`200`, `6,943 B` gz).
+  - `GET /api/v1/device` (`200 OK`, `HSTS=max-age=31536000`), `GET /api/v1/auth/status` (`200 OK`, `TLS_ACTIVE`), `GET /api/v1/firmware/status` (`401`), `GET /api/v1/security/status` (`401`), spoofed `Origin: https://evil.example` (`403 origin_rejected`).
+- **Tasks & Safety (`TasksOk=YES`)**: `5` active tasks (`ControlSafety` Core 1 `HwmFree=1,852 B`, `MaxUs=2,321 µs`, `Missed=0`; `Storage` Core 0 `5,120 B`; `DisplayUI`; `Network`; `AuthWorker`; `Prediction` `Run=NO`); `0` panics, `0` resets, `0` `bootloader_mmap` errors; `BLE = COMPILED_OFF`; `Pump = LOCKOUT Mode=OFF RelayLockedOff=YES RelayEnergized=NO`; `GLCD = NOT_READY (ST7567@0x3F)` (verify display power/I2C on bench).

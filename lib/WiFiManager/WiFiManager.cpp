@@ -551,6 +551,45 @@ bool WiFiManager::exitProvisioningAp(bool preserveConnectedSta) {
     return true;
 }
 
+bool WiFiManager::enableLocalAccessPointMode() {
+    TV_WIFI_LOCK();
+    if (!initialized_) {
+        return false;
+    }
+    candidateTestActive_    = false;
+    candidateTestSucceeded_ = false;
+    candidateTestFailed_    = false;
+    provRemainingSec_       = 0UL;
+
+    // Keep active SoftAP alive so connected client does not drop during portal -> dashboard handoff.
+    if (apState_ != ApLinkState::AP_PROVISIONING_ACTIVE &&
+        apState_ != ApLinkState::AP_LOCAL_ACTIVE) {
+        char apPass[16];
+        configStore_.getOrCreateDeviceApPassword(apPass, sizeof(apPass));
+        driver_.setMode(WiFiOperatingMode::ACCESS_POINT);
+        const bool ok = driver_.startSoftAp(identity_.getApSsid(), apPass, cfg_.apIp, cfg_.apSubnet,
+                                            cfg_.apChannel, cfg_.apMaxClients);
+        volatile char* p = apPass;
+        for (size_t i = 0U; i < sizeof(apPass); ++i) {
+            p[i] = 0;
+        }
+        if (!ok) {
+            return false;
+        }
+    }
+
+    cfg_.operatingMode = WiFiOperatingMode::ACCESS_POINT;
+    cfg_.apPolicy      = ApAvailabilityPolicy::EXPLICIT_LOCAL_AP;
+    ++cfg_.networkConfigRevision;
+    configStore_.save(cfg_);
+
+    state_    = NetworkState::NET_ACCESS_POINT_ACTIVE;
+    staState_ = StaLinkState::STA_OFF;
+    apState_  = ApLinkState::AP_LOCAL_ACTIVE;
+    refreshAvailability();
+    return true;
+}
+
 bool WiFiManager::beginCandidateStaTest(const char* ssid, const char* password) {
     TV_WIFI_LOCK();
     if (!NetworkConfigStore::validateStaCredentials(ssid, password)) {

@@ -67,7 +67,8 @@ bool CaptivePortal::isAllowedEndpointPath(const char* path) {
     // Strictly allow ONLY provisioning endpoints — NEVER any pump or relay control path!
     return strcmp(path, "/") == 0 || strcmp(path, "/api/prov/status") == 0 ||
            strcmp(path, "/api/prov/scan") == 0 || strcmp(path, "/api/prov/connect") == 0 ||
-           strcmp(path, "/api/prov/cancel") == 0 || strcmp(path, "/api/prov/reset-net") == 0 ||
+           strcmp(path, "/api/prov/cancel") == 0 || strcmp(path, "/api/prov/local-ap") == 0 ||
+           strcmp(path, "/api/prov/reset-net") == 0 ||
            strcmp(path, "/generate_204") == 0 || strcmp(path, "/hotspot-detect.html") == 0 ||
            strcmp(path, "/connecttest.txt") == 0;
 }
@@ -139,23 +140,29 @@ size_t CaptivePortal::renderPortalHtml(char* outBuf, size_t maxLen) const {
         "<select id=nets onchange='document.getElementById(\"ssid\").value=this.value'></select>"
         "<input id=ssid placeholder='Wi-Fi SSID (manual or list)' maxlength=32>"
         "<input id=pass type=password placeholder='WPA2 Password (8-63 chars)' maxlength=63>"
-        "<button onclick='conn()'>Connect &amp; Save</button>"
+        "<button onclick='conn()'>Connect &amp; Save Wi-Fi</button>"
+        "<button style='background:#0f766e' onclick='localAp()'>Open Local AP Dashboard (Offline)</button>"
         "<button style='background:#64748b' onclick='cancelP()'>Cancel</button>"
         "<div id=st>Ready</div></div>"
         "<script>const T='%s';"
-        "async function scan(){const r=await fetch('/api/prov/scan?token='+T);const d=await r.json();"
+        "async function scan(){document.getElementById('st').innerText='Scanning...';"
+        "const r=await fetch('/api/prov/scan?token='+T);const d=await r.json();"
         "const s=document.getElementById('nets');s.innerHTML='<option value=\"\">Select...</option>';"
         "(d.nets||[]).forEach(n=>{const o=document.createElement('option');o.value=n.ssid;"
-        "o.text=n.ssid+' ('+n.rssi+'dBm)';s.add(o)});}"
+        "o.text=n.ssid+' ('+n.rssi+'dBm)';s.add(o)});document.getElementById('st').innerText='Ready';}"
         "async function conn(){const b='token='+T+'&ssid='+encodeURIComponent(ssid.value)"
         "+'&pass='+encodeURIComponent(pass.value);document.getElementById('st').innerText='Verifying...';"
         "await fetch('/api/prov/connect',{method:'POST',body:b});poll();}"
         "async function poll(){const r=await fetch('/api/prov/status');const d=await r.json();"
         "document.getElementById('st').innerText=d.stage+(d.ip&&d.ip!='0.0.0.0'?' IP:'+d.ip:'')+"
         "(d.err?' ('+d.err+')':'');if(d.stage=='VERIFYING')setTimeout(poll,1500);}"
+        "async function localAp(){document.getElementById('st').innerText='Starting Dashboard...';"
+        "const r=await fetch('/api/prov/local-ap?token='+T,{method:'POST'});"
+        "if(r.ok){document.getElementById('st').innerHTML='Dashboard starting — open <a href=\"https://192.168.4.1/\">https://192.168.4.1</a>';"
+        "setTimeout(()=>{location.href='https://192.168.4.1/';},2500);}}"
         "async function cancelP(){await fetch('/api/prov/cancel?token='+T,{method:'POST'});"
         "document.getElementById('st').innerText='Cancelled';}"
-        "scan();</script></body></html>",
+        "</script></body></html>",
         id.deviceName, id.deviceId, id.hostname, prov_.getSessionToken());
     return (n > 0) ? static_cast<size_t>(n) : 0U;
 }
@@ -254,10 +261,12 @@ bool CaptivePortal::start() {
     reg("/api/prov/scan", HTTP_GET, handleScan);
     reg("/api/prov/connect", HTTP_POST, handleConnect);
     reg("/api/prov/cancel", HTTP_POST, handleCancel);
+    reg("/api/prov/local-ap", HTTP_POST, handleLocalAp);
     reg("/api/prov/reset-net", HTTP_POST, handleResetNet);
     reg("/generate_204", HTTP_GET, handleCaptiveRedirect);
     reg("/hotspot-detect.html", HTTP_GET, handleCaptiveRedirect);
     reg("/connecttest.txt", HTTP_GET, handleCaptiveRedirect);
+    httpd_register_err_handler(server_, HTTPD_404_NOT_FOUND, handleNotFound);
     Serial.printf("[PORTAL] started port=80 apIp=%u.%u.%u.%u\n", cfg.apIp[0], cfg.apIp[1],
                   cfg.apIp[2], cfg.apIp[3]);
 #endif
@@ -385,6 +394,23 @@ esp_err_t CaptivePortal::handleCancel(httpd_req_t* req) {
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
+esp_err_t CaptivePortal::handleLocalAp(httpd_req_t* req) {
+    CaptivePortal* self = static_cast<CaptivePortal*>(req->user_ctx);
+    char q[64] = {0}, tok[24] = {0};
+    if (httpd_req_get_hdr_value_len(req, "X-Portal-Token") > 0U) {
+        httpd_req_get_hdr_value_str(req, "X-Portal-Token", tok, sizeof(tok));
+    } else if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK) {
+        extractFormField(q, "token", tok, sizeof(tok));
+    }
+    const ProvisioningRequestStatus st = self->prov_.switchToLocalApDashboard(tok);
+    if (st != ProvisioningRequestStatus::REQ_OK) {
+        httpd_resp_set_status(req, "403 Forbidden");
+        return httpd_resp_sendstr(req, "{\"err\":\"denied\"}");
+    }
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"ok\":true,\"mode\":\"ACCESS_POINT\",\"url\":\"https://192.168.4.1/\"}");
+}
+
 esp_err_t CaptivePortal::handleResetNet(httpd_req_t* req) {
     CaptivePortal* self = static_cast<CaptivePortal*>(req->user_ctx);
     char q[80] = {0}, tok[24] = {0}, conf[8] = {0};
@@ -404,6 +430,14 @@ esp_err_t CaptivePortal::handleResetNet(httpd_req_t* req) {
 esp_err_t CaptivePortal::handleCaptiveRedirect(httpd_req_t* req) {
     httpd_resp_set_status(req, "302 Found");
     httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, nullptr, 0);
+}
+
+esp_err_t CaptivePortal::handleNotFound(httpd_req_t* req, httpd_err_code_t /*err*/) {
+    httpd_resp_set_status(req, "302 Found");
+    httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, nullptr, 0);
 }
 #endif
