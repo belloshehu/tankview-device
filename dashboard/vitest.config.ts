@@ -5,7 +5,8 @@ export default defineConfig({
   plugins: [preact()],
   define: {
     __ENABLE_MOCKS__: JSON.stringify(true),
-    __APP_VERSION__: JSON.stringify('2.0.0-p11-test'),
+    __APP_VERSION__: JSON.stringify('2.0.0-p18-test'),
+    __PROD_LITE__: JSON.stringify(false),
   },
   test: {
     environment: 'happy-dom',

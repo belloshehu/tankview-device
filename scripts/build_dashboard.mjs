@@ -58,11 +58,12 @@ function formatKiB(bytes) {
   return `${(bytes / 1024).toFixed(2)} KiB`;
 }
 
-console.log('[TankView Build] Step 1/5: Typechecking & building production dashboard...');
+const prodLite = !process.argv.includes('--full');
+console.log(`[TankView Build] Step 1/5: Typechecking & building production dashboard (${prodLite ? 'PROD_LITE' : 'FULL'})...`);
 execSync('npx tsc --noEmit && npx vite build', {
   cwd: DASHBOARD_DIR,
   stdio: 'inherit',
-  env: { ...process.env, VITE_MOCK_MODE: 'false', NODE_ENV: 'production' },
+  env: { ...process.env, VITE_MOCK_MODE: 'false', VITE_PROD_LITE: prodLite ? 'true' : 'false', NODE_ENV: 'production' },
 });
 
 if (!fs.existsSync(DIST_DIR)) {
@@ -141,7 +142,7 @@ for (const file of distFiles) {
 console.log('[TankView Build] Step 4/5: Writing asset-manifest.json...');
 const manifest = {
   product: 'TankView 2.0',
-  phase: 'Phase 17',
+  phase: prodLite ? 'Phase 18 (Prod Lite)' : 'Phase 18 (Full)',
   builtAtUtc: new Date().toISOString(),
   partitionName: 'webui',
   partitionRawBytes: WEBUI_PARTITION_BYTES,

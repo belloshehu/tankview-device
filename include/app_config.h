@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "feature_config.h"
+
 namespace tankview {
 namespace app_config {
 
@@ -79,7 +81,11 @@ constexpr uint8_t  FAULT_DEFAULT_RECOVERY_COUNT    = 3U;
 // Phase 6 Persistent Storage, Retention & Flash Wear bounds
 constexpr const char* STORAGE_DATAFS_LABEL            = "datafs";
 constexpr const char* STORAGE_DATAFS_MOUNT_POINT      = "/data";
+#if TANKVIEW_PROD_BUILD
+constexpr size_t      STORAGE_WRITE_QUEUE_CAPACITY    = 8U;      // Phase 18 production bound
+#else
 constexpr size_t      STORAGE_WRITE_QUEUE_CAPACITY    = 12U;     // Phase 14 DRAM opt (behind 24-slot IPC)
+#endif
 constexpr uint32_t    STORAGE_DEFAULT_FLUSH_SEC       = 30UL;
 constexpr uint32_t    STORAGE_STATS_CHECKPOINT_SEC    = 600UL;   // 10 min NVS counter checkpoint
 constexpr uint32_t    STORAGE_LEVEL_PERIODIC_SEC      = 300UL;   // 5 min periodic level log
@@ -112,9 +118,9 @@ constexpr size_t      PRED_TIME_BUCKETS_PER_DAY       = 24U;
 
 // Phase 7 ESP32 Dual-Core FreeRTOS Task Configuration (4-task approved layout)
 constexpr uint32_t    TASK_CONTROL_STACK_BYTES        = 4096UL;
-constexpr uint32_t    TASK_PREDICTION_STACK_BYTES     = 4096UL;
-constexpr uint32_t    TASK_STORAGE_STACK_BYTES        = 4096UL;
-constexpr uint32_t    TASK_DISPLAY_STACK_BYTES        = 4096UL;
+constexpr uint32_t    TASK_PREDICTION_STACK_BYTES     = 3584UL;
+constexpr uint32_t    TASK_STORAGE_STACK_BYTES        = 3584UL;  // Hosts consolidated Storage+Prediction in Phase 18
+constexpr uint32_t    TASK_DISPLAY_STACK_BYTES        = 3584UL;
 constexpr uint8_t     TASK_CONTROL_PRIORITY           = 4U;
 constexpr uint8_t     TASK_PREDICTION_PRIORITY        = 2U;
 constexpr uint8_t     TASK_STORAGE_PRIORITY           = 2U;
@@ -160,15 +166,27 @@ constexpr uint8_t     HTTP_MAX_OPEN_SOCKETS           = 6U;      // Up to 4 WS +
 constexpr size_t      HTTP_MAX_REQUEST_BODY_BYTES     = 2048U;
 constexpr size_t      HTTP_MAX_RESPONSE_BYTES         = 4096U;
 constexpr size_t      HTTP_MAX_URI_LENGTH             = 192U;
+#if TANKVIEW_PROD_BUILD
+constexpr size_t      WS_MAX_CLIENTS                  = 2U;      // Phase 18 production bound (saves ~3 KiB .bss)
+constexpr size_t      WS_MAX_SUBS_PER_CLIENT          = 8U;      // Essential telemetry topics only
+constexpr size_t      WS_MAX_MESSAGE_BYTES            = 768U;
+constexpr size_t      WS_OUTBOUND_QUEUE_PER_CLIENT    = 2U;      // Topic-coalesced
+#else
 constexpr size_t      WS_MAX_CLIENTS                  = 4U;
 constexpr size_t      WS_MAX_SUBS_PER_CLIENT          = 16U;
 constexpr size_t      WS_MAX_MESSAGE_BYTES            = 1024U;
 constexpr size_t      WS_OUTBOUND_QUEUE_PER_CLIENT    = 4U;      // Phase 14 DRAM opt (topic-coalesced)
+#endif
 constexpr uint32_t    WS_HEARTBEAT_INTERVAL_MS        = 15000UL;
 constexpr uint32_t    WS_IDLE_TIMEOUT_MS              = 45000UL;
 constexpr uint8_t     WS_MAX_DROPPED_BEFORE_EVICT     = 12U;
+#if TANKVIEW_PROD_BUILD
+constexpr size_t      CMD_GATEWAY_QUEUE_DEPTH         = 6U;
+constexpr size_t      CMD_RESULT_RETENTION_CAPACITY   = 8U;      // Phase 18 production bound (saves ~2.2 KiB .bss)
+#else
 constexpr size_t      CMD_GATEWAY_QUEUE_DEPTH         = 8U;
 constexpr size_t      CMD_RESULT_RETENTION_CAPACITY   = 16U;
+#endif
 constexpr uint32_t    CMD_DEFAULT_EXPIRY_MS           = 30000UL;
 constexpr size_t      RATE_LIMIT_CLIENT_SLOTS         = 8U;
 constexpr uint32_t    RATE_LIMIT_WINDOW_MS            = 60000UL;
@@ -191,8 +209,13 @@ constexpr uint32_t    TELE_INTERVAL_NETWORK_MS        = 5000UL;
 constexpr uint32_t    TELE_INTERVAL_DIAGNOSTICS_MS    = 15000UL;
 
 // Phase 10 Local Offline-First Authentication, RBAC, Sessions, CSRF, Recovery & TLS bounds
+#if TANKVIEW_PROD_BUILD
+constexpr size_t      AUTH_MAX_USERS                  = 2U;      // Phase 18 production bound: 1 Admin + 1 Operator/Service
+constexpr size_t      AUTH_MAX_SESSIONS               = 3U;      // Phase 18 production bound (0 B PSRAM)
+#else
 constexpr size_t      AUTH_MAX_USERS                  = 8U;
 constexpr size_t      AUTH_MAX_SESSIONS               = 8U;
+#endif
 constexpr size_t      AUTH_MIN_PASSWORD_LEN           = 15U;
 constexpr size_t      AUTH_MAX_PASSWORD_LEN           = 64U;
 constexpr size_t      AUTH_SALT_BYTES                 = 16U;      // 128-bit CSPRNG salt
@@ -211,12 +234,16 @@ constexpr uint8_t     AUTH_LOGIN_MAX_FAILS_WINDOW     = 5U;
 constexpr uint32_t    AUTH_LOGIN_WINDOW_MS            = 300000UL; // 5 min window
 constexpr uint32_t    AUTH_LOGIN_BASE_COOLDOWN_SEC    = 15UL;
 constexpr uint32_t    AUTH_LOGIN_MAX_COOLDOWN_SEC     = 300UL;    // No permanent remote lockout
+#if TANKVIEW_PROD_BUILD
+constexpr size_t      AUTH_AUDIT_CAPACITY             = 16U;     // Phase 18 production bound (saves ~1.6 KiB .bss)
+#else
 constexpr size_t      AUTH_AUDIT_CAPACITY             = 32U;
+#endif
 constexpr uint32_t    AUTH_AUDIT_RATE_LIMIT_MS        = 2000UL;
 constexpr uint32_t    TASK_AUTH_WORKER_STACK_BYTES    = 4096UL;
 constexpr uint8_t     TASK_AUTH_WORKER_PRIORITY       = 1U;
 constexpr size_t      AUTH_WORKER_QUEUE_DEPTH         = 4U;
-constexpr uint8_t     TLS_MAX_CONCURRENT_SOCKETS      = 2U;       // Safe for 320 KB no-PSRAM ESP32
+constexpr uint8_t     TLS_MAX_CONCURRENT_SOCKETS      = 1U;       // Phase 18 HW-DEF-05: 1 active TLS 1.2 session (+LRU purge) fits 0 B PSRAM
 
 // Phase 15: Bluetooth Low Energy (NimBLE) bounded protocol & security limits (0 B PSRAM)
 static constexpr uint8_t  BLE_PROTOCOL_VERSION           = 1U;
@@ -253,8 +280,8 @@ static constexpr uint32_t DIAG_CHECKPOINT_INTERVAL_MS     = 300000UL;   // 5 min
 // Phase 17: Security Hardening, Signed Dual-Slot OTA & Production Recovery (4 MiB Flash / 0 B PSRAM)
 static constexpr uint32_t OTA_APP_SLOT_CAPACITY_BYTES     = 1703936UL;  // 1,664 KiB (0x1A0000)
 static constexpr size_t   OTA_STREAM_CHUNK_BYTES          = 2048U;      // Fixed streaming buffer (no full-image RAM load)
-static constexpr uint32_t OTA_MIN_FREE_HEAP_BYTES         = 24576UL;    // Minimum free heap to admit OTA
-static constexpr uint32_t OTA_MIN_LARGEST_BLOCK_BYTES     = 16384UL;    // Minimum contiguous block for OTA
+static constexpr uint32_t OTA_MIN_FREE_HEAP_BYTES         = 12288UL;    // Minimum free heap during active TLS session
+static constexpr uint32_t OTA_MIN_LARGEST_BLOCK_BYTES     = 8192UL;     // Minimum contiguous block during active TLS session
 static constexpr uint32_t OTA_BOOT_VALIDATE_WINDOW_MS     = 10000UL;    // 10 s healthy Core 1 run before confirming OTA boot
 static constexpr uint8_t  OTA_MAX_CONSECUTIVE_BOOT_FAILS  = 3U;         // Auto-rollback / recovery threshold
 static constexpr uint32_t OTA_UPLOAD_IDLE_TIMEOUT_MS      = 45000UL;    // Abort stalled upload

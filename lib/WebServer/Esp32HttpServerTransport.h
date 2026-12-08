@@ -74,6 +74,8 @@ private:
     api::ApiResponse*               apiRespScratch_;
     uint8_t*                        tlsCertPem_;
     uint8_t*                        tlsKeyPem_;
+    size_t                          tlsCertCap_;
+    size_t                          tlsKeyCap_;
 
     httpd_handle_t        server_;
     static esp_err_t handleApiRequest(httpd_req_t* req);

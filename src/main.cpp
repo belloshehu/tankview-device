@@ -2,10 +2,13 @@
 #include <esp_bt.h>
 #include <esp_task_wdt.h>
 
+#include "feature_config.h"
 #include "ApiRouter.h"
 #include "ApplicationCoordinator.h"
 #include "AuthenticationManager.h"
+#if ENABLE_BLE
 #include "BleManager.h"
+#endif
 #include "ButtonManager.h"
 #include "CaptivePortal.h"
 #include "CommandGateway.h"
@@ -16,6 +19,7 @@
 #include "Esp32BoardHal.h"
 #include "Esp32HttpServerTransport.h"
 #include "Esp32OtaPartitionAdapter.h"
+#include "CryptoRng.h"
 #include "Esp32SystemHealthProvider.h"
 #include "Esp32WiFiDriver.h"
 #include "FactoryResetManager.h"
@@ -31,12 +35,16 @@
 #include "MenuManager.h"
 #include "ModelPersistenceService.h"
 #include "NetworkConfigStore.h"
+#if ENABLE_BLE
 #include "NimBleTransport.h"
+#endif
 #include "NtpSyncManager.h"
 #include "NvsConfigurationStorage.h"
 #include "NvsKeyValueStore.h"
 #include "PredictionEngine.h"
+#if ENABLE_EXTENDED_DIAGNOSTICS
 #include "PredictiveMaintenanceEngine.h"
+#endif
 #include "PressureHX710/PressureHx710Sensor.h"
 #include "ProvisioningManager.h"
 #include "PumpController.h"
@@ -48,7 +56,9 @@
 #include "SecurityMiddleware.h"
 #include "SensorConfigurationService.h"
 #include "SensorManager.h"
+#if !TANKVIEW_PROD_BUILD
 #include "SensorSerialDiagnostics.h"
+#endif
 #include "St7567U8g2Display.h"
 #include "StaticFileServer.h"
 #include "StorageManager.h"
@@ -83,8 +93,12 @@ using namespace tankview::network;
 using namespace tankview::provisioning;
 using namespace tankview::security;
 using namespace tankview::ratelimit;
+#if ENABLE_BLE
 using namespace tankview::ble;
+#endif
+#if ENABLE_EXTENDED_DIAGNOSTICS
 using namespace tankview::maintenance;
+#endif
 using namespace tankview::commands;
 using namespace tankview::telemetry;
 using namespace tankview::staticfiles;
@@ -172,7 +186,9 @@ SensorConfigurationService gConfigService(gSensorManager, gPumpController,
 DisplayManager gDisplayManager(gDisplay, gClock, &gCapabilityRegistry);
 MenuManager gMenuManager(gSensorManager, gPumpController, gConfigService,
                          gClock);
+#if !TANKVIEW_PROD_BUILD
 SensorSerialDiagnostics gSerialDiag(app_config::SENSOR_SERIAL_DIAG_INTERVAL_MS);
+#endif
 
 InterCoreHub gInterCoreHub;
 TaskManager gTaskManager(gClock, gInterCoreHub);
@@ -203,8 +219,10 @@ CommandGateway gCommandGateway(gClock);
 TelemetryService gTelemetryService(gClock, gInterCoreHub, gDeviceIdentity,
                                    &gTimeService);
 StaticFileServer gStaticFileServer(&gWebUiFs);
+#if ENABLE_EXTENDED_DIAGNOSTICS
 PredictiveMaintenanceEngine gMaintenanceEngine(gClock, &gKvStore,
                                                &gResourceManager);
+#endif
 ProductionLogger gProdLogger;
 ConfigurationMigrationManager gConfigMigration(gKvStore);
 Esp32OtaPartitionAdapter gOtaPartitionAdapter;
@@ -219,16 +237,25 @@ FirmwareUpdateManager gFirmwareUpdateManager(
     gClock, gOtaPartitionAdapter, gOtaManifestValidator, gOtaSignatureVerifier,
     gOtaSafetyPolicy, gBootValidator, gRecoveryManager, &gPhysicalAuth,
     &gSecurityAudit, &gConfigMigration);
+#if ENABLE_BLE
 NimBleTransport gNimBleTransport;
 BleManager gBleManager(
     BleServiceDependencies{&gClock, &gDeviceIdentity, &gTelemetryService,
                            &gCommandGateway, &gConfigService, &gStorageManager,
                            &gWiFiManager, &gProvisioningManager,
-                           &gResourceManager, &gMaintenanceEngine,
+                           &gResourceManager,
+#if ENABLE_EXTENDED_DIAGNOSTICS
+                           &gMaintenanceEngine,
+#else
+                           nullptr,
+#endif
                            &gFirmwareUpdateManager},
     gNimBleTransport, &gAuthManager, &gPhysicalAuth, &gSecurityAudit);
+#endif
 void onClearBleBondsForReset(void * /*ctx*/) {
+#if ENABLE_BLE
   gBleManager.clearAllTrustedDevices(true);
+#endif
 }
 void onResetLearnedModelsForReset(void * /*ctx*/) {
   gPredictionEngine.resetLearnedModels(ModelInvalidationReason::MANUAL_RESET);
@@ -245,7 +272,17 @@ ApiRouter gApiRouter(ApiServiceDeps{
     &gSafetyManager,  &gStorageManager,     &gPredictionEngine,
     &gWiFiManager,    &gTimeService,        &gSysHealthMonitor,
     &gTaskManager,    &gAuthManager,        &gResourceManager,
-    &gAppCoordinator, &gBleManager,         &gMaintenanceEngine,
+    &gAppCoordinator,
+#if ENABLE_BLE
+    &gBleManager,
+#else
+    nullptr,
+#endif
+#if ENABLE_EXTENDED_DIAGNOSTICS
+    &gMaintenanceEngine,
+#else
+    nullptr,
+#endif
     &gFirmwareUpdateManager, &gFactoryResetManager});
 WebSocketManager gWsManager(gClock, gSecurityMiddleware, gRateLimiter);
 Esp32HttpServerTransport gHttpTransport;
@@ -280,9 +317,11 @@ bool gLastPersistedLockout = false;
 void onOtaPauseOptionalServices(void * /*ctx*/, bool pause) {
   gOtaOptionalServicesPaused = pause;
   if (pause) {
+#if ENABLE_BLE
     if (gBleManager.getState() != BleLifecycleState::BLE_DISABLED) {
       gBleManager.shutdown();
     }
+#endif
     gWsManager.disconnectAll();
     gProdLogger.log(LogLevel::WARN, LogCategory::OTA, gClock.millis() / 1000UL,
                     "ota_optional_services_paused");
@@ -293,7 +332,9 @@ void onOtaPauseOptionalServices(void * /*ctx*/, bool pause) {
 }
 
 void onOwnershipTransferCleanup(void * /*ctx*/) {
+#if ENABLE_BLE
   gBleManager.clearAllTrustedDevices(true);
+#endif
   gNetworkConfigStore.resetNetworkConfig();
   gNetworkConfigStore.rotateDeviceApPassword();
   gTransportSec.clearTlsCredentials();
@@ -354,7 +395,16 @@ const char *diagApStateStr(ApLinkState s) {
 void emitWifiDiagnostics(const char *trigger, hal::TimeMs nowMs) {
   const NetworkTelemetrySnapshot nt = gWiFiManager.getTelemetrySnapshot();
   const ResourceTelemetrySnapshot rs = gResourceManager.getSnapshot();
+#if ENABLE_BLE
   const BleDiagnosticsSnapshot bs = gBleManager.getDiagnostics();
+  const char *bleStateStr = bleLifecycleStateToStr(bs.state);
+  const char *bleAdvStr = bs.advertising ? "Y" : "N";
+  const unsigned bleConnCnt = static_cast<unsigned>(bs.connectedCount);
+#else
+  const char *bleStateStr = "COMPILED_OFF";
+  const char *bleAdvStr = "N";
+  const unsigned bleConnCnt = 0U;
+#endif
   const WebServerDiagnostics ws = gWebServerManager.getDiagnostics();
   const char *discKind =
       (nt.lastDisconnectReason == WiFiDisconnectReason::REASON_NONE &&
@@ -390,8 +440,7 @@ void emitWifiDiagnostics(const char *trigger, hal::TimeMs nowMs) {
       static_cast<unsigned long>(rs.freeInternalHeapBytes),
       static_cast<unsigned long>(rs.minFreeHeapBytes),
       static_cast<unsigned long>(rs.largestFreeBlockBytes),
-      bleLifecycleStateToStr(bs.state), bs.advertising ? "Y" : "N",
-      static_cast<unsigned>(bs.connectedCount), ws.running ? "UP" : "DOWN",
+      bleStateStr, bleAdvStr, bleConnCnt, ws.running ? "UP" : "DOWN",
       static_cast<unsigned long>(ws.startCount),
       static_cast<unsigned long>(ws.stopCount),
       static_cast<unsigned>(gWsManager.getActiveClientCount()));
@@ -465,8 +514,30 @@ void emitStartupDiagnostics(const HardwareInitReport &hwReport, bool tasksOk) {
   const PumpTelemetrySnapshot pTel = gPumpController.getTelemetrySnapshot();
   const SafetyTelemetrySnapshot sfTel = gSafetyManager.getTelemetrySnapshot();
   const PredictionTelemetrySnapshot prTel = gPredictionEngine.getTelemetry();
+#if ENABLE_EXTENDED_DIAGNOSTICS
   const DiagnosticStatusSnapshot pmTel = gMaintenanceEngine.getStatusSnapshot();
+  const char *maintHealthStr = healthIndicatorToStr(pmTel.overallHealth);
+  const unsigned maintFindings = static_cast<unsigned>(pmTel.activeFindingCount);
+  const char *maintBaseStr = baselineReadinessToStr(pmTel.pumpBaselineReadiness);
+#else
+  const char *maintHealthStr = "CORE_ONLY";
+  const unsigned maintFindings = 0U;
+  const char *maintBaseStr = "STRIPPED";
+#endif
+#if ENABLE_BLE
   const BleDiagnosticsSnapshot bleTel = gBleManager.getDiagnostics();
+  const char *bootBleState = bleLifecycleStateToStr(bleTel.state);
+  const char *bootBleAdv = bleTel.advertising ? "YES" : "NO";
+  const unsigned bootBleConn = static_cast<unsigned>(bleTel.connectedCount);
+  const unsigned bootBleBonds = static_cast<unsigned>(bleTel.bondCount);
+  const unsigned bootBleMaxBonds = static_cast<unsigned>(bleTel.maxBonds);
+#else
+  const char *bootBleState = "COMPILED_OFF";
+  const char *bootBleAdv = "NO";
+  const unsigned bootBleConn = 0U;
+  const unsigned bootBleBonds = 0U;
+  const unsigned bootBleMaxBonds = 0U;
+#endif
   const TransportSecurityStatus tlsSt = gTransportSec.getStatus();
   const MulticoreDiagnosticsSnapshot mcDiag = gTaskManager.getDiagnostics();
 
@@ -493,7 +564,7 @@ void emitStartupDiagnostics(const HardwareInitReport &hwReport, bool tasksOk) {
                 static_cast<unsigned long>(rSnap.physicalFlashBytes),
                 static_cast<unsigned long>(rSnap.appPartitionBytes),
                 static_cast<unsigned long>(rSnap.sketchSizeBytes));
-  Serial.printf("[MEM]  StaticDRAM_BuildRef=121072/327680B(36.95%%) | "
+  Serial.printf("[MEM]  StaticDRAM_BuildRef=123904/327680B(37.81%%) | "
                 "FreeHeap=%luB | MinFreeHeap=%luB | LargestBlock=%luB | "
                 "Frag=%u%% | PSRAM=%luB(free=%luB)\n",
                 static_cast<unsigned long>(rSnap.freeInternalHeapBytes),
@@ -531,20 +602,14 @@ void emitStartupDiagnostics(const HardwareInitReport &hwReport, bool tasksOk) {
                 "MaintHealth=%s ActiveFindings=%u BaseReady=%s\n",
                 prTel.engineInitialized ? "READY" : "INIT",
                 static_cast<unsigned long>(prTel.modelRevision),
-                healthIndicatorToStr(pmTel.overallHealth),
-                static_cast<unsigned>(pmTel.activeFindingCount),
-                baselineReadinessToStr(pmTel.pumpBaselineReadiness));
+                maintHealthStr, maintFindings, maintBaseStr);
   const NetworkConfiguration &bootNetCfg = gWiFiManager.getConfig();
   Serial.printf("[SUB]  WiFi=%s(Creds=%s SSID=%s) | BLE=%s(Adv=%s Conn=%u Bonds=%u/%u) | "
                 "Web=%s(TLS=%s WS=%u)\n",
                 networkStateToStr(gWiFiManager.getState()),
                 bootNetCfg.hasStaCredentials ? "SAVED" : "NONE",
                 bootNetCfg.hasStaCredentials ? bootNetCfg.staSsid : "-",
-                bleLifecycleStateToStr(bleTel.state),
-                bleTel.advertising ? "YES" : "NO",
-                static_cast<unsigned>(bleTel.connectedCount),
-                static_cast<unsigned>(bleTel.bondCount),
-                static_cast<unsigned>(bleTel.maxBonds),
+                bootBleState, bootBleAdv, bootBleConn, bootBleBonds, bootBleMaxBonds,
                 gWebServerManager.isRunning() ? "RUNNING" : "STOPPED",
                 transportModeToStr(tlsSt.mode),
                 static_cast<unsigned>(gWsManager.getActiveClientCount()));
@@ -966,8 +1031,8 @@ void predictionTaskStep(void * /*ctx*/) {
   gInterCoreHub.publishPredictionTelemetry(pt);
   gInterCoreHub.enqueueRecommendation(pt.latestRecommendation);
 
-  // Phase 16: Event-driven predictive maintenance tick inside existing Core 0
-  // PredictionTask
+#if ENABLE_EXTENDED_DIAGNOSTICS
+  // Phase 16: Event-driven predictive maintenance tick (dev/extended profile only)
   const uint32_t totalHours =
       cSnap.pumpTelemetry.totalCommandedRuntimeSec / 3600UL;
   const bool synced = gTimeService.hasValidWallClock();
@@ -975,6 +1040,7 @@ void predictionTaskStep(void * /*ctx*/) {
   gMaintenanceEngine.tick(totalHours, cSnap.pumpTelemetry.totalStartCount,
                           synced, epoch,
                           pt.engineInitialized ? pt.modelRevision : 0UL);
+#endif
 
   if (gPredictionEngine.isDirty()) {
     StorageWorkItem wi{};
@@ -984,9 +1050,10 @@ void predictionTaskStep(void * /*ctx*/) {
 }
 
 // ============================================================================
-// CORE 0 — StorageTask (Priority 2, 250 ms + Event Notify)
+// CORE 0 — Consolidated StoragePredictionTask (Priority 2, 250 ms + 1 s pred)
 // ============================================================================
 void storageTaskStep(void * /*ctx*/) {
+  static uint8_t sPredDivider = 0U;
   StorageWorkItem wi{};
   uint8_t drained = 0U;
   while (drained < 8U && gInterCoreHub.dequeueStorageWork(wi)) {
@@ -1024,6 +1091,13 @@ void storageTaskStep(void * /*ctx*/) {
 
   gStorageManager.tick();
   gInterCoreHub.publishStorageTelemetry(gStorageManager.getTelemetrySnapshot());
+
+  // Phase 18 Task Consolidation: run lightweight prediction every 4th 250 ms tick (1 Hz)
+  // inside StorageTask to save a dedicated Core 0 FreeRTOS task + 3.5 KiB stack DRAM.
+  if (++sPredDivider >= 4U) {
+    sPredDivider = 0U;
+    predictionTaskStep(nullptr);
+  }
 }
 
 // ============================================================================
@@ -1035,6 +1109,95 @@ void displayUiTaskStep(void * /*ctx*/) {
 #endif
   gDisplayManager.tick();
 }
+
+#if defined(TANKVIEW_HWTEST_DIAG) && (TANKVIEW_HWTEST_DIAG != 0) && !TANKVIEW_PROD_BUILD
+// Bench-only local USB-Serial factory provisioning helper (excluded from prod/staging/dev builds).
+// Implements docs/manufacturing-provisioning.md Steps 4-5 over USB serial without erasing tv_net.
+void pollHwTestSerialProvisioning() {
+  static char sLine[160] = {0};
+  static size_t sLineLen = 0U;
+  static char *sCertBuf = nullptr;
+  static size_t sCertLen = 0U;
+  static char *sKeyBuf = nullptr;
+  static size_t sKeyLen = 0U;
+  constexpr size_t kProvPemMax = 2040U;
+
+  while (Serial.available() > 0) {
+    const int ch = Serial.read();
+    if (ch < 0) break;
+    if (ch == '\r') continue;
+    if (ch != '\n') {
+      if (sLineLen + 1U < sizeof(sLine)) {
+        sLine[sLineLen++] = static_cast<char>(ch);
+      }
+      continue;
+    }
+    sLine[sLineLen] = '\0';
+    sLineLen = 0U;
+    if (sLine[0] == '\0') continue;
+
+    if (strcmp(sLine, "PROV_TLS_BEGIN") == 0) {
+      if (sCertBuf != nullptr) { tankview::auth::CryptoRng::secureZero(sCertBuf, kProvPemMax); free(sCertBuf); sCertBuf = nullptr; }
+      if (sKeyBuf != nullptr)  { tankview::auth::CryptoRng::secureZero(sKeyBuf, kProvPemMax);  free(sKeyBuf);  sKeyBuf  = nullptr; }
+      sCertBuf = static_cast<char *>(calloc(1U, kProvPemMax));
+      sKeyBuf  = static_cast<char *>(calloc(1U, kProvPemMax));
+      sCertLen = 0U;
+      sKeyLen  = 0U;
+      Serial.println((sCertBuf != nullptr && sKeyBuf != nullptr) ? "[PROV] TLS_READY" : "[PROV] TLS_OOM");
+    } else if (strncmp(sLine, "PROV_TLS_CERT ", 14U) == 0 && sCertBuf != nullptr) {
+      const char *p = sLine + 14U;
+      const size_t n = strlen(p);
+      if (sCertLen + n + 2U < kProvPemMax) {
+        memcpy(sCertBuf + sCertLen, p, n);
+        sCertLen += n;
+        sCertBuf[sCertLen++] = '\n';
+        sCertBuf[sCertLen] = '\0';
+      }
+    } else if (strncmp(sLine, "PROV_TLS_KEY ", 13U) == 0 && sKeyBuf != nullptr) {
+      const char *p = sLine + 13U;
+      const size_t n = strlen(p);
+      if (sKeyLen + n + 2U < kProvPemMax) {
+        memcpy(sKeyBuf + sKeyLen, p, n);
+        sKeyLen += n;
+        sKeyBuf[sKeyLen++] = '\n';
+        sKeyBuf[sKeyLen] = '\0';
+      }
+    } else if (strcmp(sLine, "PROV_TLS_COMMIT") == 0) {
+      bool ok = false;
+      if (sCertBuf != nullptr && sKeyBuf != nullptr && sCertLen > 64U && sKeyLen > 64U) {
+        ok = gTransportSec.provisionTlsCredentials(sCertBuf, sCertLen, sKeyBuf, sKeyLen);
+      }
+      if (sCertBuf != nullptr) { tankview::auth::CryptoRng::secureZero(sCertBuf, kProvPemMax); free(sCertBuf); sCertBuf = nullptr; }
+      if (sKeyBuf != nullptr)  { tankview::auth::CryptoRng::secureZero(sKeyBuf, kProvPemMax);  free(sKeyBuf);  sKeyBuf  = nullptr; }
+      sCertLen = 0U;
+      sKeyLen  = 0U;
+      if (ok) {
+        const char *fp = gTransportSec.getStatus().certFingerprintSha256;
+        if (fp[0] != '\0') {
+          gDeviceIdentity.setAttestationFingerprint(fp);
+        }
+        Serial.printf("[PROV] TLS_OK fp=%.16s\n", fp);
+      } else {
+        Serial.println("[PROV] TLS_FAIL");
+      }
+    } else if (strncmp(sLine, "PROV_MFG ", 9U) == 0) {
+      char ser[32] = {0};
+      char batch[24] = {0};
+      if (sscanf(sLine + 9U, "%31s %23s", ser, batch) == 2) {
+        const bool ok = gDeviceIdentity.provisionManufacturingData(&gKvStore, ser, "V2", batch, false);
+        Serial.printf("[PROV] MFG_%s sn=%s\n", ok ? "OK" : "FAIL", ser);
+      } else {
+        Serial.println("[PROV] MFG_USAGE");
+      }
+    } else if (strcmp(sLine, "PROV_REBOOT") == 0) {
+      Serial.println("[PROV] REBOOTING");
+      Serial.flush();
+      esp_restart();
+    }
+    tankview::auth::CryptoRng::secureZero(sLine, sizeof(sLine));
+  }
+}
+#endif
 
 // ============================================================================
 // CORE 0 — NetworkTask (Priority 2, 100 ms + Notify — Exclusive
@@ -1161,14 +1324,18 @@ void networkTaskStep(void * /*ctx*/) {
   if (!gOtaOptionalServicesPaused && !gRecoveryManager.isRecoveryActive() &&
       curProf != gLastAppliedProfile) {
     gLastAppliedProfile = curProf;
+    (void)gKvStore.putUInt32("tv_prof", "boot_mode", static_cast<uint32_t>(curProf));
+#if ENABLE_BLE
     if (curProf == OperatingProfile::MOBILE) {
       gBleManager.setEnabled(true);
     } else if (gBleManager.getState() != BleLifecycleState::BLE_DISABLED) {
       gBleManager.shutdown();
     }
+#endif
   }
 
   gWebServerManager.tick(&mcDiag);
+#if ENABLE_BLE
   if (!gOtaOptionalServicesPaused && !gRecoveryManager.isRecoveryActive()) {
     gBleManager.tick();
   }
@@ -1178,6 +1345,7 @@ void networkTaskStep(void * /*ctx*/) {
     gLastBleCoexActive = bleActiveNow;
     gWiFiManager.configureCoexistencePowerSave(bleActiveNow);
   }
+#endif
 
   // Emit lightweight, secret-free Wi-Fi diagnostics on state/disconnect changes
   // (periodic 30 s chatter suppressed in production builds to minimize serial I/O).
@@ -1214,10 +1382,20 @@ void networkTaskStep(void * /*ctx*/) {
   }
 #endif
 #if defined(TANKVIEW_HWTEST_DIAG) && (TANKVIEW_HWTEST_DIAG != 0)
+#if !TANKVIEW_PROD_BUILD
+  pollHwTestSerialProvisioning();
+#endif
   if ((netNowMs - gLastBenchDiagMs) >= 10000UL) {
     gLastBenchDiagMs = netNowMs;
     const ResourceTelemetrySnapshot bSnap = gResourceManager.getSnapshot();
+#if ENABLE_BLE
     const BleDiagnosticsSnapshot bleSnap = gBleManager.getDiagnostics();
+    const char *benchBleSt = bleLifecycleStateToStr(bleSnap.state);
+    const unsigned benchBleConn = static_cast<unsigned>(bleSnap.connectedCount);
+#else
+    const char *benchBleSt = "OFF";
+    const unsigned benchBleConn = 0U;
+#endif
     Serial.printf(
         "[BENCH] Up=%lus Heap=%luB MinHeap=%luB Block=%luB Frag=%u%% "
         "MinStack=%luB Press=%s Prof=%s Ready=%s WiFi=%s BLE=%s(c=%u) "
@@ -1232,8 +1410,7 @@ void networkTaskStep(void * /*ctx*/) {
         operatingProfileToStr(bSnap.activeProfile),
         systemReadinessToStr(gAppCoordinator.getReadiness()),
         networkStateToStr(gWiFiManager.getState()),
-        bleLifecycleStateToStr(bleSnap.state),
-        static_cast<unsigned>(bleSnap.connectedCount),
+        benchBleSt, benchBleConn,
         gWebServerManager.isRunning() ? "UP" : "DOWN",
         static_cast<unsigned>(gWsManager.getActiveClientCount()),
         gPumpRelay.isEnergized() ? "YES" : "NO");
@@ -1260,12 +1437,6 @@ void setup() {
   gPumpRelay.forceOff();
   gAppCoordinator.markStageCompleted(InitStage::RELAY_SAFE_OFF);
 
-  // Reclaim unused Classic Bluetooth controller DRAM (~36 KiB) permanently at
-  // boot. TankView 2.0 only uses BLE (NimBLE) when MOBILE/GLCD BLE is enabled;
-  // Classic BT is never used, so releasing it early preserves ~36 KiB of
-  // internal SRAM for LOCAL_WEB Wi-Fi/HTTP/WS while keeping on-demand BLE intact.
-  esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
-
   Serial.begin(app_config::SERIAL_BAUD_RATE);
   Serial.println();
   Serial.printf("[%s] Booting v%s (%s)\n", FW_PRODUCT_NAME, FW_VERSION_STRING,
@@ -1281,6 +1452,34 @@ void setup() {
   // 3. Initialize persistent storage (NVS + datafs LittleFS, NEVER
   // auto-format!) & TimeService.
   gKvStore.init();
+
+  // HW-DEF-05 (Phase 18): Load persisted boot radio profile (LOCAL_WEB vs MOBILE).
+  // Reclaim full BTDM Bluetooth controller DRAM (~64 KiB total) when not booting in
+  // MOBILE profile (or when ENABLE_BLE=0); retain BLE controller DRAM only in MOBILE.
+  {
+    uint32_t savedProf = static_cast<uint32_t>(OperatingProfile::LOCAL_WEB);
+    if (gKvStore.getUInt32("tv_prof", "boot_mode", savedProf)) {
+      const auto p = static_cast<OperatingProfile>(savedProf);
+      if (p == OperatingProfile::STANDALONE || p == OperatingProfile::LOCAL_WEB
+#if ENABLE_BLE
+          || p == OperatingProfile::MOBILE
+#endif
+      ) {
+        (void)gAppCoordinator.requestProfileChange(p);
+        gLastAppliedProfile = p;
+      }
+    }
+  }
+#if ENABLE_BLE
+  if (gAppCoordinator.getActiveProfile() == OperatingProfile::MOBILE) {
+    esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
+  } else {
+    esp_bt_controller_mem_release(ESP_BT_MODE_BTDM);
+  }
+#else
+  esp_bt_controller_mem_release(ESP_BT_MODE_BTDM);
+#endif
+
   gTimeService.init();
   const StorageInitReport storReport = gStorageManager.init();
 
@@ -1387,28 +1586,32 @@ void setup() {
   gMenuManager.attachPredictionEngine(&gPredictionEngine);
   gMenuManager.attachNetworkServices(&gWiFiManager, &gProvisioningManager);
   gMenuManager.attachAuthenticationServices(&gAuthManager, &gPhysicalAuth);
+#if ENABLE_BLE
   gMenuManager.attachBleManager(&gBleManager);
+#endif
+#if ENABLE_EXTENDED_DIAGNOSTICS
   gMenuManager.attachMaintenanceEngine(&gMaintenanceEngine);
+#endif
   gMenuManager.attachFirmwareAndResetServices(&gFirmwareUpdateManager,
                                               &gFactoryResetManager);
   gDisplayManager.setRefreshIntervalMs(app_config::DISPLAY_REFRESH_INTERVAL_MS);
   gDisplayManager.registerScreen(&gMenuManager);
 
   // 10. Initialize Phase 9/10 webui LittleFS (never auto-format!),
-  // CommandGateway & 6-task multicore.
+  // CommandGateway & 5-task consolidated multicore.
   gWebUiFs.mount();
   gCommandGateway.init();
   gSecurityMiddleware.setAllowedOriginHost(gDeviceIdentity.getHostname());
 
   gResourceManager.init();
+#if ENABLE_EXTENDED_DIAGNOSTICS
   gMaintenanceEngine.init();
-  // Enforce OperatingProfile memory budget on 0 B PSRAM ESP32:
-  // Only boot NimBLE (~45 KiB internal SRAM) in MOBILE profile; LOCAL_WEB reserves
-  // internal SRAM for Wi-Fi + CaptivePortal + Embedded WebServer + HTTP/WS sockets.
-  // Users can still enable BLE on demand via GLCD Bluetooth menu or MOBILE profile.
+#endif
+#if ENABLE_BLE
   if (gAppCoordinator.getActiveProfile() == OperatingProfile::MOBILE) {
     gBleManager.init(true /* startAdv */);
   }
+#endif
   gAppCoordinator.markStageCompleted(InitStage::HARDWARE_HAL);
   gAppCoordinator.markStageCompleted(InitStage::STORAGE_AND_SAFETY_META);
   gAppCoordinator.markStageCompleted(InitStage::SAFETY_AND_FAULT_MANAGER);
@@ -1422,9 +1625,13 @@ void setup() {
   gAppCoordinator.markStageCompleted(InitStage::OPTIONAL_COMMUNICATION);
   gAppCoordinator.markStageCompleted(InitStage::READINESS_EVALUATED);
 
+  // HW-DEF-04: Pre-warm ESP.getSketchSize() single-threaded before multicore tasks
+  // start so concurrent Core 0 / Core 1 calls never collide in bootloader_mmap().
+  (void)gSysHealthProvider.getSketchSizeBytes();
+
   const bool ipcOk = gInterCoreHub.init();
   TaskCallbacks tcb{controlSafetyTaskStep,
-                    predictionTaskStep,
+                    nullptr,  // Phase 18: Prediction consolidated into Core 0 StoragePredictionTask
                     storageTaskStep,
                     displayUiTaskStep,
                     nullptr,

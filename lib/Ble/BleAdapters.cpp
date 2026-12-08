@@ -1,6 +1,9 @@
 #include "BleAdapters.h"
 #include "FirmwareUpdateManager.h"
+#include "feature_config.h"
+#if ENABLE_EXTENDED_DIAGNOSTICS
 #include "PredictiveMaintenanceEngine.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -318,6 +321,12 @@ bool BleTelemetryAdapter::encodeDiagnosticsTelemetry(uint16_t seq,
 
 BleErrorCode BleTelemetryAdapter::encodeMaintenanceSummary(uint16_t reqId, uint16_t seq,
                                                            BleLogicalMessage& outMsg) const {
+#if !ENABLE_EXTENDED_DIAGNOSTICS
+    (void)reqId;
+    (void)seq;
+    (void)outMsg;
+    return BleErrorCode::ERR_NOT_FOUND;
+#else
     if (!deps_.maintenanceEngine) {
         return BleErrorCode::ERR_NOT_FOUND;
     }
@@ -344,6 +353,7 @@ BleErrorCode BleTelemetryAdapter::encodeMaintenanceSummary(uint16_t reqId, uint1
     w.writeString(s.glcdShortStatus, 23U);
     outMsg.bodyLen = static_cast<uint16_t>(w.length());
     return w.hasOverflow() ? BleErrorCode::ERR_INTERNAL : BleErrorCode::ERR_OK;
+#endif
 }
 
 BleErrorCode BleTelemetryAdapter::encodeFirmwareStatus(uint16_t reqId, uint16_t seq,

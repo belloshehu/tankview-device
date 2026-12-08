@@ -47,6 +47,8 @@ Esp32HttpServerTransport::Esp32HttpServerTransport()
       apiRespScratch_(nullptr),
       tlsCertPem_(nullptr),
       tlsKeyPem_(nullptr),
+      tlsCertCap_(0U),
+      tlsKeyCap_(0U),
       server_(nullptr)
 #endif
 {}
@@ -165,15 +167,33 @@ void Esp32HttpServerTransport::extractIdentity(httpd_req_t* req, uint32_t seq,
 
 esp_err_t Esp32HttpServerTransport::handleApiRequest(httpd_req_t* req) {
     auto* self = static_cast<Esp32HttpServerTransport*>(req->user_ctx);
-    if (self == nullptr || self->handlers_.apiRouter == nullptr || self->apiReqScratch_ == nullptr ||
-        self->apiRespScratch_ == nullptr) {
+    if (self == nullptr || self->handlers_.apiRouter == nullptr) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "API router unavailable");
         return ESP_OK;
     }
 
+    // Phase 18 HW-DEF-05: Transient per-request allocation avoids overlapping ~9.5 KiB of
+    // HTTP scratch buffers with mbedTLS's transient ECDHE handshake memory on 0 B PSRAM.
+    auto* apiReqPtr  = static_cast<api::ApiRequest*>(calloc(1U, sizeof(api::ApiRequest)));
+    auto* apiRespPtr = static_cast<api::ApiResponse*>(calloc(1U, sizeof(api::ApiResponse)));
+    char* respBuf    = static_cast<char*>(calloc(1U, kRespBodyBufCap));
+    const bool needReqBuf =
+        (req->content_len > 0U && req->content_len <= app_config::HTTP_MAX_REQUEST_BODY_BYTES);
+    char* reqBuf = needReqBuf ? static_cast<char*>(calloc(1U, req->content_len + 1U)) : nullptr;
+    if (apiReqPtr == nullptr || apiRespPtr == nullptr || respBuf == nullptr ||
+        (needReqBuf && reqBuf == nullptr)) {
+        if (reqBuf != nullptr) free(reqBuf);
+        if (respBuf != nullptr) free(respBuf);
+        if (apiRespPtr != nullptr) free(apiRespPtr);
+        if (apiReqPtr != nullptr) free(apiReqPtr);
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        httpd_resp_set_type(req, "application/json; charset=utf-8");
+        httpd_resp_sendstr(req, "{\"success\":false,\"error\":{\"code\":\"MEMORY_PRESSURE\"}}");
+        return ESP_OK;
+    }
+
     ++self->httpRequests_;
-    api::ApiRequest& apiReq = *self->apiReqScratch_;
-    memset(&apiReq, 0, sizeof(apiReq));
+    api::ApiRequest& apiReq = *apiReqPtr;
     apiReq.method = mapMethod(req->method);
     strncpy(apiReq.uri, req->uri, sizeof(apiReq.uri) - 1U);
 
@@ -199,25 +219,24 @@ esp_err_t Esp32HttpServerTransport::handleApiRequest(httpd_req_t* req) {
         apiReq.payloadTooLarge = true;
         apiReq.body            = nullptr;
         apiReq.bodyLen         = req->content_len;
-    } else if (req->content_len > 0U) {
+    } else if (needReqBuf && reqBuf != nullptr) {
         size_t total = 0U;
         while (total < req->content_len) {
-            const int r = httpd_req_recv(req, self->reqBodyBuf_ + total, req->content_len - total);
+            const int r = httpd_req_recv(req, reqBuf + total, req->content_len - total);
             if (r <= 0) {
                 break;
             }
             total += static_cast<size_t>(r);
         }
-        self->reqBodyBuf_[total] = '\0';
-        apiReq.body              = self->reqBodyBuf_;
-        apiReq.bodyLen           = total;
+        reqBuf[total]  = '\0';
+        apiReq.body    = reqBuf;
+        apiReq.bodyLen = total;
     }
 
-    api::ApiResponse& apiResp = *self->apiRespScratch_;
-    memset(&apiResp, 0, sizeof(apiResp));
+    api::ApiResponse& apiResp = *apiRespPtr;
     apiResp.httpStatus  = 500U;
     apiResp.contentType = "application/json; charset=utf-8";
-    apiResp.bodyBuf     = self->respBodyBuf_;
+    apiResp.bodyBuf     = respBuf;
     apiResp.bodyCap     = kRespBodyBufCap;
     apiResp.bodyLen     = 0U;
 
@@ -251,28 +270,35 @@ esp_err_t Esp32HttpServerTransport::handleApiRequest(httpd_req_t* req) {
         httpd_resp_set_hdr(req, "Retry-After", ra);
     }
     httpd_resp_send(req, apiResp.bodyBuf, static_cast<ssize_t>(apiResp.bodyLen));
-    auth::CryptoRng::secureZero(&apiReq.identity, sizeof(apiReq.identity));
-    if (strncmp(apiReq.path, "/api/v1/auth/", 13U) == 0 ||
-        strncmp(apiReq.path, "/api/v1/users", 13U) == 0 ||
-        strncmp(apiReq.path, "/api/v1/network/", 16U) == 0 ||
-        strncmp(apiReq.path, "/api/v1/security/", 17U) == 0) {
-        if (self->reqBodyBuf_ != nullptr) {
-            auth::CryptoRng::secureZero(self->reqBodyBuf_, kReqBodyBufCap);
-        }
-        if (self->respBodyBuf_ != nullptr) {
-            auth::CryptoRng::secureZero(self->respBodyBuf_, kRespBodyBufCap);
-        }
+    auth::CryptoRng::secureZero(apiReqPtr, sizeof(api::ApiRequest));
+    auth::CryptoRng::secureZero(apiRespPtr, sizeof(api::ApiResponse));
+    if (reqBuf != nullptr) {
+        auth::CryptoRng::secureZero(reqBuf, req->content_len + 1U);
+        free(reqBuf);
     }
+    auth::CryptoRng::secureZero(respBuf, kRespBodyBufCap);
+    free(respBuf);
+    free(apiRespPtr);
+    free(apiReqPtr);
     return ESP_OK;
 }
 
 esp_err_t Esp32HttpServerTransport::handleFirmwareUploadRequest(httpd_req_t* req) {
     auto* self = static_cast<Esp32HttpServerTransport*>(req->user_ctx);
-    if (self == nullptr || self->fwUploadFn_ == nullptr || self->staticChunkBuf_ == nullptr ||
-        self->respBodyBuf_ == nullptr) {
+    if (self == nullptr || self->fwUploadFn_ == nullptr) {
         httpd_resp_set_status(req, "503 Service Unavailable");
         httpd_resp_set_type(req, "application/json; charset=utf-8");
         httpd_resp_sendstr(req, "{\"ok\":false,\"error\":{\"code\":\"OTA_UNAVAILABLE\",\"message\":\"Firmware upload handler unavailable\"}}");
+        return ESP_OK;
+    }
+
+    auto* chunkBuf = static_cast<uint8_t*>(malloc(kStaticChunkCap));
+    char  respBuf[512];
+    memset(respBuf, 0, sizeof(respBuf));
+    if (chunkBuf == nullptr) {
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        httpd_resp_set_type(req, "application/json; charset=utf-8");
+        httpd_resp_sendstr(req, "{\"ok\":false,\"error\":{\"code\":\"OTA_OOM\"}}");
         return ESP_OK;
     }
 
@@ -281,18 +307,18 @@ esp_err_t Esp32HttpServerTransport::handleFirmwareUploadRequest(httpd_req_t* req
     extractIdentity(req, self->nextReqSeq_++, id);
 
     uint16_t statusCode = 500U;
-    self->respBodyBuf_[0] = '\0';
     const size_t totalLen = req->content_len;
     if (totalLen == 0U || totalLen > app_config::OTA_APP_SLOT_CAPACITY_BYTES) {
         (void)self->fwUploadFn_(self->fwUploadCtx_, id, totalLen, nullptr, 0U, true, true,
-                                statusCode, self->respBodyBuf_, kRespBodyBufCap);
+                                statusCode, respBuf, sizeof(respBuf));
         httpd_resp_set_status(req, mapStatusLine(statusCode != 0U ? statusCode : 413U));
         httpd_resp_set_type(req, "application/json; charset=utf-8");
         httpd_resp_set_hdr(req, "Connection", "close");
-        httpd_resp_sendstr(req, self->respBodyBuf_[0] != '\0'
-                                    ? self->respBodyBuf_
+        httpd_resp_sendstr(req, respBuf[0] != '\0'
+                                    ? respBuf
                                     : "{\"ok\":false,\"error\":{\"code\":\"OTA_SIZE_INVALID\"}}");
         auth::CryptoRng::secureZero(&id, sizeof(id));
+        free(chunkBuf);
         return ESP_OK;
     }
 
@@ -303,25 +329,25 @@ esp_err_t Esp32HttpServerTransport::handleFirmwareUploadRequest(httpd_req_t* req
         const size_t remaining = totalLen - received;
         const size_t toRead    = (remaining < kStaticChunkCap) ? remaining : kStaticChunkCap;
         const int r = httpd_req_recv(
-            req, reinterpret_cast<char*>(self->staticChunkBuf_), toRead);
+            req, reinterpret_cast<char*>(chunkBuf), toRead);
         if (r <= 0) {
             if (r == HTTPD_SOCK_ERR_TIMEOUT) {
                 continue;
             }
             ok         = false;
             statusCode = 408U;
-            snprintf(self->respBodyBuf_, kRespBodyBufCap,
+            snprintf(respBuf, sizeof(respBuf),
                      "{\"ok\":false,\"error\":{\"code\":\"OTA_STREAM_INTERRUPTED\",\"message\":\"Firmware transfer interrupted\"}}");
             (void)self->fwUploadFn_(self->fwUploadCtx_, id, totalLen, nullptr, 0U, false, true,
-                                    statusCode, self->respBodyBuf_, kRespBodyBufCap);
+                                    statusCode, respBuf, sizeof(respBuf));
             break;
         }
         const bool isFirst = (received == 0U);
         received += static_cast<size_t>(r);
         const bool isLast = (received >= totalLen);
-        ok = self->fwUploadFn_(self->fwUploadCtx_, id, totalLen, self->staticChunkBuf_,
+        ok = self->fwUploadFn_(self->fwUploadCtx_, id, totalLen, chunkBuf,
                                static_cast<size_t>(r), isFirst, isLast, statusCode,
-                               self->respBodyBuf_, kRespBodyBufCap);
+                               respBuf, sizeof(respBuf));
         if (!ok) {
             break;
         }
@@ -340,10 +366,11 @@ esp_err_t Esp32HttpServerTransport::handleFirmwareUploadRequest(httpd_req_t* req
     if (!ok) {
         httpd_resp_set_hdr(req, "Connection", "close");
     }
-    httpd_resp_sendstr(req, self->respBodyBuf_[0] != '\0'
-                                ? self->respBodyBuf_
+    httpd_resp_sendstr(req, respBuf[0] != '\0'
+                                ? respBuf
                                 : (ok ? "{\"ok\":true}" : "{\"ok\":false}"));
     auth::CryptoRng::secureZero(&id, sizeof(id));
+    free(chunkBuf);
     return ESP_OK;
 }
 
@@ -415,8 +442,14 @@ esp_err_t Esp32HttpServerTransport::handleStaticRequest(httpd_req_t* req) {
         return true;
     };
 
+    auto* chunkBuf = static_cast<uint8_t*>(malloc(kStaticChunkCap));
+    if (chunkBuf == nullptr) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "OOM");
+        return ESP_FAIL;
+    }
     const bool streamOk = self->handlers_.staticServer->streamFile(
-        desc, self->staticChunkBuf_, kStaticChunkCap, sendChunkCb, &streamCtx);
+        desc, chunkBuf, kStaticChunkCap, sendChunkCb, &streamCtx);
+    free(chunkBuf);
     if (streamCtx.sendFailed || !streamOk) {
         return ESP_FAIL;
     }
@@ -486,28 +519,6 @@ bool Esp32HttpServerTransport::start(uint16_t port, const HttpTransportHandlers&
     handlers_  = handlers;
     tlsActive_ = false;
 
-    if (reqBodyBuf_ == nullptr) {
-        reqBodyBuf_ = static_cast<char*>(calloc(1U, kReqBodyBufCap));
-    }
-    if (respBodyBuf_ == nullptr) {
-        respBodyBuf_ = static_cast<char*>(calloc(1U, kRespBodyBufCap));
-    }
-    if (staticChunkBuf_ == nullptr) {
-        staticChunkBuf_ = static_cast<uint8_t*>(calloc(1U, kStaticChunkCap));
-    }
-    if (apiReqScratch_ == nullptr) {
-        apiReqScratch_ = static_cast<api::ApiRequest*>(calloc(1U, sizeof(api::ApiRequest)));
-    }
-    if (apiRespScratch_ == nullptr) {
-        apiRespScratch_ = static_cast<api::ApiResponse*>(calloc(1U, sizeof(api::ApiResponse)));
-    }
-    if (reqBodyBuf_ == nullptr || respBodyBuf_ == nullptr || staticChunkBuf_ == nullptr ||
-        apiReqScratch_ == nullptr || apiRespScratch_ == nullptr) {
-        printf("[HTTP] start failed: scratch_oom\n");
-        stop();
-        return false;
-    }
-
     bool started = false;
 
 #ifdef CONFIG_ESP_HTTPS_SERVER_ENABLE
@@ -517,29 +528,48 @@ bool Esp32HttpServerTransport::start(uint16_t port, const HttpTransportHandlers&
                        auth::TransportSecurityManager::kKeyCertPem) &&
         tlsKv_->hasKey(auth::TransportSecurityManager::kKvNamespace,
                        auth::TransportSecurityManager::kKeyPrivPem)) {
-        tlsCertPem_ = static_cast<uint8_t*>(calloc(1U, kTlsPemBufCap));
-        tlsKeyPem_  = static_cast<uint8_t*>(calloc(1U, kTlsPemBufCap));
+        uint8_t* tmpCert = static_cast<uint8_t*>(calloc(1U, kTlsPemBufCap));
+        uint8_t* tmpKey  = static_cast<uint8_t*>(calloc(1U, kTlsPemBufCap));
         size_t certLen = 0U;
         size_t keyLen  = 0U;
         const bool hasCert =
-            tlsCertPem_ != nullptr &&
+            tmpCert != nullptr &&
             tlsKv_->getBytes(auth::TransportSecurityManager::kKvNamespace,
-                             auth::TransportSecurityManager::kKeyCertPem, tlsCertPem_,
+                             auth::TransportSecurityManager::kKeyCertPem, tmpCert,
                              kTlsPemBufCap - 1U, certLen) == storage::StorageResult::SUCCESS &&
             certLen > 64U;
         const bool hasKey =
-            tlsKeyPem_ != nullptr &&
+            tmpKey != nullptr &&
             tlsKv_->getBytes(auth::TransportSecurityManager::kKvNamespace,
-                             auth::TransportSecurityManager::kKeyPrivPem, tlsKeyPem_,
+                             auth::TransportSecurityManager::kKeyPrivPem, tmpKey,
                              kTlsPemBufCap - 1U, keyLen) == storage::StorageResult::SUCCESS &&
             keyLen > 64U;
         if (hasCert && hasKey) {
-            tlsCertPem_[certLen] = '\0';
-            tlsKeyPem_[keyLen]   = '\0';
+            // Allocate exact-sized PEM buffers (~3 KiB heap saved vs fixed 2x2048 B)
+            tlsCertPem_ = static_cast<uint8_t*>(malloc(certLen + 1U));
+            tlsKeyPem_  = static_cast<uint8_t*>(malloc(keyLen + 1U));
+            if (tlsCertPem_ != nullptr && tlsKeyPem_ != nullptr) {
+                memcpy(tlsCertPem_, tmpCert, certLen);
+                tlsCertPem_[certLen] = '\0';
+                tlsCertCap_          = certLen + 1U;
+                memcpy(tlsKeyPem_, tmpKey, keyLen);
+                tlsKeyPem_[keyLen]   = '\0';
+                tlsKeyCap_           = keyLen + 1U;
+            }
+        }
+        if (tmpCert != nullptr) {
+            auth::CryptoRng::secureZero(tmpCert, kTlsPemBufCap);
+            free(tmpCert);
+        }
+        if (tmpKey != nullptr) {
+            auth::CryptoRng::secureZero(tmpKey, kTlsPemBufCap);
+            free(tmpKey);
+        }
+        if (tlsCertPem_ != nullptr && tlsKeyPem_ != nullptr) {
             httpd_ssl_config_t sslCfg     = HTTPD_SSL_CONFIG_DEFAULT();
             sslCfg.httpd.core_id          = 0;
             sslCfg.httpd.task_priority    = app_config::HTTP_SERVER_TASK_PRIORITY;
-            sslCfg.httpd.stack_size       = app_config::HTTP_SERVER_STACK_BYTES + 2048U;
+            sslCfg.httpd.stack_size       = app_config::HTTP_SERVER_STACK_BYTES + 1024U;
             sslCfg.httpd.max_open_sockets = app_config::TLS_MAX_CONCURRENT_SOCKETS;
             sslCfg.httpd.max_uri_handlers = 12U;
             sslCfg.httpd.lru_purge_enable = true;
@@ -560,14 +590,16 @@ bool Esp32HttpServerTransport::start(uint16_t port, const HttpTransportHandlers&
         }
         if (!started) {
             if (tlsCertPem_ != nullptr) {
-                auth::CryptoRng::secureZero(tlsCertPem_, kTlsPemBufCap);
+                auth::CryptoRng::secureZero(tlsCertPem_, tlsCertCap_);
                 free(tlsCertPem_);
                 tlsCertPem_ = nullptr;
+                tlsCertCap_ = 0U;
             }
             if (tlsKeyPem_ != nullptr) {
-                auth::CryptoRng::secureZero(tlsKeyPem_, kTlsPemBufCap);
+                auth::CryptoRng::secureZero(tlsKeyPem_, tlsKeyCap_);
                 free(tlsKeyPem_);
                 tlsKeyPem_ = nullptr;
+                tlsKeyCap_ = 0U;
             }
         }
     }
@@ -681,14 +713,16 @@ void Esp32HttpServerTransport::stop() {
         apiRespScratch_ = nullptr;
     }
     if (tlsCertPem_ != nullptr) {
-        auth::CryptoRng::secureZero(tlsCertPem_, kTlsPemBufCap);
+        auth::CryptoRng::secureZero(tlsCertPem_, tlsCertCap_);
         free(tlsCertPem_);
         tlsCertPem_ = nullptr;
+        tlsCertCap_ = 0U;
     }
     if (tlsKeyPem_ != nullptr) {
-        auth::CryptoRng::secureZero(tlsKeyPem_, kTlsPemBufCap);
+        auth::CryptoRng::secureZero(tlsKeyPem_, tlsKeyCap_);
         free(tlsKeyPem_);
         tlsKeyPem_ = nullptr;
+        tlsKeyCap_ = 0U;
     }
     tlsActive_ = false;
     running_   = false;

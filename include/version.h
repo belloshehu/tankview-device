@@ -28,12 +28,12 @@ constexpr uint16_t FW_CONFIG_SCHEMA_VERSION   = 2U;
 constexpr uint16_t FW_STORAGE_SCHEMA_VERSION  = 1U;
 constexpr uint8_t  FW_BLE_PROTOCOL_VERSION    = 1U;
 
-constexpr const char* FW_VERSION_STRING       = "2.0.0-p17";
+constexpr const char* FW_VERSION_STRING       = "2.0.0-p18";
 constexpr const char* FW_PRODUCT_ID           = "tankview-2.0";
 constexpr const char* FW_PRODUCT_NAME         = "TankView 2.0";
 constexpr const char* FW_VENDOR_NAME          = "Sightek Nigeria Limited";
 constexpr const char* FW_HW_REV_COMPAT        = "V2";
-constexpr const char* FW_PHASE_LABEL          = "Phase 17 Security Hardening & OTA Preparation";
+constexpr const char* FW_PHASE_LABEL          = "Phase 18 Production Optimization & Validation";
 constexpr const char* API_VERSION_STR         = "1";
 constexpr const char* FW_RELEASE_CHANNEL      = TANKVIEW_RELEASE_CHANNEL;
 constexpr const char* FW_GIT_COMMIT           = TANKVIEW_GIT_COMMIT_STR;

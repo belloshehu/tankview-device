@@ -24,17 +24,38 @@ function stripDevMocksPlugin(enableMocks: boolean): Plugin {
   };
 }
 
+function stripProdLitePlugin(prodLite: boolean): Plugin {
+  return {
+    name: 'tankview-strip-prod-lite',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!prodLite || !id.includes('/src/app/App.tsx')) return null;
+      const stub =
+        'Promise.resolve(() => null)';
+      return {
+        code: code
+          .replace(/import\(['"]\.\.\/pages\/AnalyticsPage['"]\)\.then\(\(m\)\s*=>\s*m\.AnalyticsPage\)/g, stub)
+          .replace(/import\(['"]\.\.\/pages\/PredictionsDiagnosticsPage['"]\)\.then\(\(m\)\s*=>\s*m\.PredictionsDiagnosticsPage\)/g, stub)
+          .replace(/import\(['"]\.\.\/pages\/MaintenancePage['"]\)\.then\(\(m\)\s*=>\s*m\.MaintenancePage\)/g, stub),
+        map: null,
+      };
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', '');
   const enableMocks = mode !== 'production' && env.VITE_MOCK_MODE === 'true';
+  const prodLite = mode === 'production' && env.VITE_PROD_LITE === 'true';
   const apiTarget = env.VITE_API_TARGET || 'https://tankview.local';
 
   return {
     base: '/',
-    plugins: [stripDevMocksPlugin(enableMocks), preact(), tailwindcss()],
+    plugins: [stripDevMocksPlugin(enableMocks), stripProdLitePlugin(prodLite), preact(), tailwindcss()],
     define: {
       __ENABLE_MOCKS__: JSON.stringify(enableMocks),
-      __APP_VERSION__: JSON.stringify('2.0.0-p17'),
+      __APP_VERSION__: JSON.stringify('2.0.0-p18'),
+      __PROD_LITE__: JSON.stringify(prodLite),
     },
     build: {
       outDir: 'dist',

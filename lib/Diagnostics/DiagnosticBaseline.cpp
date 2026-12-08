@@ -1,3 +1,6 @@
+#include "feature_config.h"
+#if ENABLE_EXTENDED_DIAGNOSTICS
+
 #include "DiagnosticBaseline.h"
 
 #include <math.h>
@@ -272,3 +275,5 @@ BaselineReadinessState OperatingBaselineManager::evaluateDepletionReadiness(
 
 }  // namespace maintenance
 }  // namespace tankview
+
+#endif  // ENABLE_EXTENDED_DIAGNOSTICS

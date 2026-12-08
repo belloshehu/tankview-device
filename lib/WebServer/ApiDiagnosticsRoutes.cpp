@@ -1,18 +1,25 @@
 #include "ApiRouter.h"
+#include "feature_config.h"
 
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "ApiResponse.h"
+
+#if ENABLE_EXTENDED_DIAGNOSTICS
+#include <stdio.h>
+#include <stdlib.h>
+
 #include "JsonCodec.h"
 #include "PredictiveMaintenanceEngine.h"
 #include "RateLimiter.h"
 #include "SafetyManager.h"
 #include "TimeService.h"
+#endif
 
 namespace tankview {
 namespace api {
+
+#if ENABLE_EXTENDED_DIAGNOSTICS
 
 namespace {
 
@@ -406,6 +413,22 @@ bool ApiRouter::dispatchDiagnosticsAndMaintenanceRoutes(const char* sub, const A
     ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Unsupported method", reqId);
     return true;
 }
+
+#else  // !ENABLE_EXTENDED_DIAGNOSTICS
+
+bool ApiRouter::dispatchDiagnosticsAndMaintenanceRoutes(const char* sub, const ApiRequest& req,
+                                                        ApiResponse& resp) {
+    if (strncmp(sub, "/diagnostics", 12U) != 0 && strncmp(sub, "/maintenance", 12U) != 0) {
+        return false;
+    }
+    ApiResponseHelper::writeError(
+        resp, 501U, "FEATURE_DISABLED_IN_PROFILE",
+        "Extended predictive maintenance diagnostics are disabled in this production profile",
+        req.identity.requestId);
+    return true;
+}
+
+#endif  // ENABLE_EXTENDED_DIAGNOSTICS
 
 }  // namespace api
 }  // namespace tankview

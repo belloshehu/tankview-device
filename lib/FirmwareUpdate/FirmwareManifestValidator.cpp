@@ -184,8 +184,11 @@ ManifestValidationResult FirmwareManifestValidator::validate(
     if (m.configSchemaVersion == 0U || m.storageSchemaVersion == 0U) {
         return {false, FirmwareUpdateError::ERR_SCHEMA_INCOMPATIBLE, "invalid_schema_version"};
     }
-    // Production builds MUST reject dev/hwtest release channels
-    if (productionBuild && strcmp(m.releaseChannel, "prod") != 0) {
+    // Production builds MUST reject dev/hwtest/staging release channels
+    if (productionBuild &&
+        strcmp(m.releaseChannel, "prod") != 0 &&
+        strcmp(m.releaseChannel, "prod-wifi") != 0 &&
+        strcmp(m.releaseChannel, "prod-connected") != 0) {
         return {false, FirmwareUpdateError::ERR_CHANNEL_REJECTED, "non_prod_channel_rejected"};
     }
     // Software anti-downgrade check: security version must never drop below floor

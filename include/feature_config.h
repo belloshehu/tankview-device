@@ -8,8 +8,8 @@
 //   - Physical Flash: 4,194,304 B (4 MiB) — app0/app1 OTA slots = 1,664 KiB each
 //   - PSRAM: 0 B (strictly NO PSRAM-dependent features or libraries)
 //
-// Compile-time flags (override via PlatformIO build_flags) genuinely exclude
-// optional feature code paths and verbose debug logging from production builds.
+// Compile-time flags genuinely exclude optional feature code paths, RAM structs,
+// and verbose debug logging from production binaries (Phase 18).
 // Mandatory safety, sensor acquisition, and pump control can NEVER be disabled.
 // ============================================================================
 
@@ -30,7 +30,7 @@
 #endif
 #endif
 
-// Implemented optional features (enabled by default in full LOCAL_WEB firmware)
+// Implemented optional features
 #ifndef ENABLE_WEB_SERVER
 #define ENABLE_WEB_SERVER 1
 #endif
@@ -39,19 +39,41 @@
 #define ENABLE_WEBSOCKET 1
 #endif
 
+// Heavy analytics, bulk CSV/JSON export, extended maintenance baselines & dev mocks
+// default to OFF in production profiles (moved to mobile app / future cloud).
 #ifndef ENABLE_HISTORICAL_ANALYTICS
+#if TANKVIEW_PROD_BUILD
+#define ENABLE_HISTORICAL_ANALYTICS 0
+#else
 #define ENABLE_HISTORICAL_ANALYTICS 1
+#endif
 #endif
 
 #ifndef ENABLE_HISTORICAL_EXPORT
+#if TANKVIEW_PROD_BUILD
+#define ENABLE_HISTORICAL_EXPORT 0
+#else
 #define ENABLE_HISTORICAL_EXPORT 1
+#endif
 #endif
 
 #ifndef ENABLE_EXTENDED_DIAGNOSTICS
+#if TANKVIEW_PROD_BUILD
+#define ENABLE_EXTENDED_DIAGNOSTICS 0
+#else
 #define ENABLE_EXTENDED_DIAGNOSTICS 1
 #endif
+#endif
 
-// Phase 15 Bluetooth Low Energy (NimBLE peripheral) — overridable via -DENABLE_BLE=0
+#ifndef ENABLE_DEV_SIMULATION
+#if TANKVIEW_PROD_BUILD
+#define ENABLE_DEV_SIMULATION 0
+#else
+#define ENABLE_DEV_SIMULATION 1
+#endif
+#endif
+
+// Bluetooth Low Energy (NimBLE peripheral) — 0 in esp32dev_prod_wifi, 1 in connected/dev
 #ifndef ENABLE_BLE
 #define ENABLE_BLE 1
 #endif
@@ -61,7 +83,7 @@
 #define ENABLE_OTA 1
 #endif
 
-// Future Phase 19 Firebase cloud integration — MUST remain 0 during Phase 17
+// Future Phase 19 Firebase cloud integration — MUST remain 0 during Phase 18
 #ifndef ENABLE_FIREBASE
 #define ENABLE_FIREBASE 0
 #endif

@@ -90,7 +90,11 @@ ApiRouter::ApiRouter(const ApiServiceDeps& deps)
     : deps_(deps),
       calSession_{},
       calSessionSeq_(0UL),
+#if ENABLE_HISTORICAL_ANALYTICS
       energyConfig_(stats::EnergyEstimationConfig::createDefault()),
+#else
+      energyConfig_{},
+#endif
       totalRequests_(0UL),
       validationErrors_(0UL) {
     memset(histChunk_, 0, sizeof(histChunk_));
@@ -1761,6 +1765,12 @@ void ApiRouter::handleGetEnergyConfig(const ApiRequest& req, ApiResponse& resp) 
 }
 
 void ApiRouter::handlePatchEnergyConfig(const ApiRequest& req, ApiResponse& resp) {
+#if !ENABLE_HISTORICAL_ANALYTICS
+    ApiResponseHelper::writeError(resp, 501U, "FEATURE_DISABLED_IN_PROFILE",
+                                  "Energy analytics disabled in this production profile",
+                                  req.identity.requestId);
+    return;
+#else
     const char* reqId = req.identity.requestId;
     if (!validateJsonBody(req, resp, reqId)) {
         return;
@@ -1828,6 +1838,7 @@ void ApiRouter::handlePatchEnergyConfig(const ApiRequest& req, ApiResponse& resp
     }
     energyConfig_ = next;
     handleGetEnergyConfig(req, resp);
+#endif  // ENABLE_HISTORICAL_ANALYTICS
 }
 
 void ApiRouter::handleGetCalibrationPreview(const ApiRequest& req, ApiResponse& resp) {

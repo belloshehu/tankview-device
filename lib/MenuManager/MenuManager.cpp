@@ -4,10 +4,15 @@
 #include <string.h>
 
 #include "AuthenticationManager.h"
+#include "feature_config.h"
+#if ENABLE_BLE
 #include "BleManager.h"
+#endif
 #include "FactoryResetManager.h"
 #include "FirmwareUpdateManager.h"
+#if ENABLE_EXTENDED_DIAGNOSTICS
 #include "PredictiveMaintenanceEngine.h"
+#endif
 #include "app_config.h"
 #include "version.h"
 
@@ -305,10 +310,13 @@ void MenuManager::executeConfirmedAction() {
             break;
         }
         case PendingConfirmAction::CLEAR_BLE_BONDS: {
+#if ENABLE_BLE
             if (bleManager_ != nullptr) {
                 bleManager_->clearAllTrustedDevices(true);
                 setStatusBanner("BLE bonds cleared", nowMs);
-            } else {
+            } else
+#endif
+            {
                 setStatusBanner("BLE unavail", nowMs);
             }
             navigateTo(returnView_);
@@ -451,6 +459,7 @@ void MenuManager::handleMenuSelect() {
             break;
 
         case MenuView::BLUETOOTH_MENU:
+#if ENABLE_BLE
             if (cursor_ == 0U) {
                 navigateTo(MenuView::BLUETOOTH_STATUS);
             } else if (cursor_ == 1U) {
@@ -480,6 +489,10 @@ void MenuManager::handleMenuSelect() {
             } else {
                 navigateTo(MenuView::CONNECTIVITY_MENU);
             }
+#else
+            setStatusBanner("BLE disabled", nowMs);
+            navigateTo(MenuView::CONNECTIVITY_MENU);
+#endif
             break;
 
         case MenuView::PUMP_CONTROL:
@@ -801,9 +814,11 @@ display::DisplayNavAction MenuManager::onButtonEvent(const hal::ButtonEvent& eve
                 navigateTo(MenuView::SECURITY_MENU);
             } else if (view_ == MenuView::BLUETOOTH_STATUS ||
                        view_ == MenuView::BLUETOOTH_PAIRING) {
+#if ENABLE_BLE
                 if (view_ == MenuView::BLUETOOTH_PAIRING && bleManager_ != nullptr) {
                     bleManager_->closePhysicalPairingWindow();
                 }
+#endif
                 navigateTo(MenuView::BLUETOOTH_MENU);
             } else {
                 navigateTo(MenuView::HOME);
@@ -1821,6 +1836,11 @@ void MenuManager::renderBluetoothStatus(display::IGraphicalDisplay& display) {
     display.drawLine(0, 11, 127, 11);
 
     display.setFont(display::DisplayFont::SMALL);
+#if !ENABLE_BLE
+    display.drawText(2, 26, "BLE disabled (WiFi)");
+    display.drawText(2, 62, "SW2L:Back");
+    return;
+#else
     if (bleManager_ == nullptr) {
         display.drawText(2, 26, "BLE unattached");
         display.drawText(2, 62, "SW2L:Back");
@@ -1843,6 +1863,7 @@ void MenuManager::renderBluetoothStatus(display::IGraphicalDisplay& display) {
              bd.resourceRestricted ? "RSTR" : "OK");
     display.drawText(2, 51, line);
     display.drawText(2, 62, "SW1:Home  SW2L:Back");
+#endif
 }
 
 void MenuManager::renderBluetoothPairing(display::IGraphicalDisplay& display) {
@@ -1852,6 +1873,11 @@ void MenuManager::renderBluetoothPairing(display::IGraphicalDisplay& display) {
     display.drawLine(0, 11, 127, 11);
 
     display.setFont(display::DisplayFont::SMALL);
+#if !ENABLE_BLE
+    display.drawText(2, 26, "BLE disabled (WiFi)");
+    display.drawText(2, 62, "SW2L:Back");
+    return;
+#else
     if (bleManager_ == nullptr) {
         display.drawText(2, 26, "BLE unattached");
         display.drawText(2, 62, "SW2L:Back");
@@ -1878,6 +1904,7 @@ void MenuManager::renderBluetoothPairing(display::IGraphicalDisplay& display) {
     snprintf(line, sizeof(line), "Window: %lus", static_cast<unsigned long>(bd.pairingRemainingSec));
     display.drawText(2, 50, line);
     display.drawText(2, 62, "LESC MITM SW2L:Cancel");
+#endif
 }
 
 void MenuManager::renderMaintenanceStatus(display::IGraphicalDisplay& display) {
@@ -1887,6 +1914,11 @@ void MenuManager::renderMaintenanceStatus(display::IGraphicalDisplay& display) {
     display.drawLine(0, 11, 127, 11);
 
     display.setFont(display::DisplayFont::SMALL);
+#if !ENABLE_EXTENDED_DIAGNOSTICS
+    display.drawText(2, 26, "Core alerts in Safety");
+    display.drawText(2, 62, "SW2L:Back");
+    return;
+#else
     if (maintenanceEngine_ == nullptr) {
         display.drawText(2, 26, "Diag unattached");
         display.drawText(2, 62, "SW2L:Back");
@@ -1912,6 +1944,7 @@ void MenuManager::renderMaintenanceStatus(display::IGraphicalDisplay& display) {
              static_cast<unsigned long>(s.eligibleSessionsCount));
     display.drawText(2, 51, line);
     display.drawText(2, 62, "SW1:Home  SW2L:Back");
+#endif
 }
 
 void MenuManager::renderFirmwareStatus(display::IGraphicalDisplay& display) {

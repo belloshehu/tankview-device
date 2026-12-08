@@ -1,0 +1,44 @@
+# TankView 2.0 — Firmware Size & Linker Symbol Report (Phase 18)
+
+**Organization**: Sightek Nigeria Limited  
+**Partition Constraint**: `partitions/tankview_4mb.csv` (unchanged) — `app0` = `1,703,936 B` (`1,664 KiB`), `app1` = `1,703,936 B` (`1,664 KiB`), `webui` = `196,608 B` (`192 KiB`).
+
+---
+
+## 1. Before-and-After Binary Comparison (`[COMPILE-TIME MEASURED]`)
+
+| Build Profile | `firmware.bin` (B) | `%` of `1,664 KiB` `app0` | Free in `app0` | Reduction vs Phase 17 `esp32dev_prod` (`1,626,080 B`) | Static DRAM (B) | Static DRAM `%` (`320 KiB`) | Static DRAM Δ vs Phase 17 (`123,888 B`) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Phase 17 `esp32dev` (Before) | `1,627,904 B` | `95.54%` | `76,032 B` (`74.25 KiB`) | Baseline dev | `123,896 B` | `37.81%` | Baseline dev |
+| Phase 17 `esp32dev_prod` (Before) | `1,626,080 B` | `95.43%` | `77,856 B` (`76.03 KiB`) | `0 B` (`0.00%`) | `123,888 B` | `37.81%` | `0 B` (`0.00%`) |
+| Phase 18 `esp32dev` (Dev Preserved) | `1,628,656 B` | `95.58%` | `75,280 B` (`73.52 KiB`) | `+2,576 B` (`+0.16%`) | `123,920 B` | `37.82%` | `+32 B` (`+0.03%`) |
+| **Phase 18 `esp32dev_prod_connected`** | **`1,602,864 B`** | **`94.07%` (PASS `< 95%`)** | **`101,072 B` (`98.70 KiB`)** | **`-23,216 B` (`-1.43%`)** | **`110,968 B`** | **`33.86%`** | **`-12,920 B` (`-10.43%`)** |
+| **Phase 18 `esp32dev_prod_wifi`** | **`1,336,256 B`** | **`78.42%` (PASS `< 80%`)** | **`367,680 B` (`359.06 KiB`)** | **`-289,824 B` (`-17.82%`)** | **`96,252 B`** | **`29.37%`** | **`-27,636 B` (`-22.31%`)** |
+
+## 2. Per-Object Archive Proof (`xtensa-esp32-elf-size`, Before vs. `esp32dev_prod_wifi`)
+
+| Module / Object | Phase 17 `esp32dev_prod` (`.text`) | Phase 18 `esp32dev_prod_wifi` (`.text`) | Delta |
+|---|---:|---:|---:|
+| `libNimBLE-Arduino.a` + `libBle.a` + `libbtdm_app` | `~260+ KiB` (`150.4` + `30.6` + BT blobs) | **`0 B`** (ignored/excluded) | **`~-260 KiB`** |
+| `ApiDiagnosticsRoutes.cpp.o` | `13,723 B` | **`272 B`** (`501` stub) | **`-13,451 B`** |
+| `PredictiveMaintenanceEngine.cpp.o` | `7,566 B` | **`0 B`** | **`-7,566 B`** |
+| `ApiDataRoutes.cpp.o` | `23,224 B` | **`17,745 B`** | **`-5,479 B`** |
+| `Phase3SensorDemoScreen.cpp.o` | `2,655 B` | **`0 B`** | **`-2,655 B`** |
+| `SensorSerialDiagnostics.cpp.o` | `2,640 B` | **`0 B`** | **`-2,640 B`** |
+| `DiagnosticBaseline.cpp.o` | `2,314 B` | **`0 B`** | **`-2,314 B`** |
+| `MaintenanceScheduler.cpp.o` | `1,804 B` | **`0 B`** | **`-1,804 B`** |
+| `SensorSimulation.cpp.o` | `1,276 B` | **`0 B`** | **`-1,276 B`** |
+| `Phase2DemoScreen.cpp.o` | `836 B` | **`0 B`** | **`-836 B`** |
+| `EnergyEstimator.cpp.o` | `~1.9 KiB` | **`0 B`** | **`~-1.9 KiB`** |
+
+## 3. Embedded Dashboard (`webui` `192 KiB` Partition) Before vs. After
+
+| Metric | Phase 17 (Full) | Phase 18 (`PROD_LITE`) | Delta |
+|---|---:|---:|---:|
+| Uncompressed Assets | `339,548 B` (`331.59 KiB`) | **`295,450 B` (`288.53 KiB`)** | **`-44,098 B` (`-13.0%`)** |
+| Total Staged (`.gz` + manifest) | `109,407 B` (`106.84 KiB`, `55.6%`) | **`93,198 B` (`91.01 KiB`, `47.4%`)** | **`-16,209 B` (`-14.8%`)** |
+| Remaining in `192 KiB` `webui` | `87,201 B` (`85.16 KiB`) | **`103,410 B` (`100.99 KiB`)** | **`+16.21 KiB` headroom** |
+
+## 4. Dual-Slot OTA Feasibility Verdict
+- **`esp32dev_prod_wifi`**: **STRONG PASS** — `78.42%` of `1,664 KiB` `app0` (**`359.06 KiB` free**) leaves ample headroom for dual-slot signed OTA (`app0`/`app1`) AND future Phase 19 Firebase REST client integration without altering `partitions/tankview_4mb.csv`.
+- **`esp32dev_prod_connected`**: **PASS (Tight for Phase 19)** — `94.07%` of `1,664 KiB` `app0` (**`98.70 KiB` free**) fits dual-slot signed OTA cleanly under the `95%` guardrail, though concurrent BLE + future Firebase remains constrained by the `4 MiB` flash ceiling.

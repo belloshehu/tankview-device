@@ -13,3 +13,5 @@ releases/
 *.priv.pem
 *.key.pem
 include/ota_keys_prod.h
+__pycache__/
+*.pyc

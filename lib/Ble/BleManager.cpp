@@ -1,5 +1,8 @@
 #include "BleManager.h"
+#include "feature_config.h"
+#if ENABLE_EXTENDED_DIAGNOSTICS
 #include "PredictiveMaintenanceEngine.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -846,6 +849,10 @@ void BleManager::handleLogicalMessage(uint16_t connHandle, BleChannel channel,
             return;
         }
         case BleMsgType::MSG_DIAG_ACK_REQ: {
+#if !ENABLE_EXTENDED_DIAGNOSTICS
+            sendError(rspCh, msg.reqId, BleErrorCode::ERR_NOT_FOUND);
+            return;
+#else
             const BleErrorCode perm =
                 security_.checkAccess(connHandle, auth::Permission::PERM_FAULT_ACKNOWLEDGE);
             if (perm != BleErrorCode::ERR_OK) {
@@ -870,8 +877,13 @@ void BleManager::handleLogicalMessage(uint16_t connHandle, BleChannel channel,
             rsp.bodyLen = static_cast<uint16_t>(w.length());
             enqueueOutbound(BleQueuePriority::PRIO_CONFIG, rspCh, true, rsp);
             return;
+#endif
         }
         case BleMsgType::MSG_MAINT_RECORD_REQ: {
+#if !ENABLE_EXTENDED_DIAGNOSTICS
+            sendError(rspCh, msg.reqId, BleErrorCode::ERR_NOT_FOUND);
+            return;
+#else
             const BleErrorCode perm =
                 security_.checkAccess(connHandle, auth::Permission::PERM_FAULT_ACKNOWLEDGE);
             if (perm != BleErrorCode::ERR_OK) {
@@ -905,6 +917,7 @@ void BleManager::handleLogicalMessage(uint16_t connHandle, BleChannel channel,
             rsp.bodyLen = static_cast<uint16_t>(w.length());
             enqueueOutbound(BleQueuePriority::PRIO_CONFIG, rspCh, true, rsp);
             return;
+#endif
         }
         default:
             sendError(rspCh, msg.reqId, BleErrorCode::ERR_INVALID_PARAM, "unknown_msg_type");

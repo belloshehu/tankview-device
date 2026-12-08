@@ -1,3 +1,6 @@
+#include "feature_config.h"
+#if ENABLE_DEV_SIMULATION
+
 #include "mock/SensorSimulation.h"
 
 #include <math.h>
@@ -157,3 +160,5 @@ void TankSensorSimulator::step(hal::TimeMs deltaMs, float deltaLevelPct, uint32_
 }  // namespace sim
 }  // namespace sensors
 }  // namespace tankview
+
+#endif  // ENABLE_DEV_SIMULATION

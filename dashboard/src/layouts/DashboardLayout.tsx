@@ -80,9 +80,12 @@ export function DashboardLayout({ currentPath, children }: DashboardLayoutProps)
   const isDark = resolvedTheme.value === 'dark';
   const conn = connectionStatus.value;
 
-  const visibleNav = NAV_ENTRIES.filter(
-    (entry) => !entry.permissions || canViewAnyPermission(entry.permissions),
-  );
+  const visibleNav = NAV_ENTRIES.filter((entry) => {
+    if (__PROD_LITE__ && (entry.path === '/analytics' || entry.path === '/predictions' || entry.path === '/maintenance')) {
+      return false;
+    }
+    return !entry.permissions || canViewAnyPermission(entry.permissions);
+  });
 
   // Sync native <dialog> mobile drawer state via showModal()
   useEffect(() => {

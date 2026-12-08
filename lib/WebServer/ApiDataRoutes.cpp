@@ -1,9 +1,12 @@
 #include "ApiRouter.h"
+#include "feature_config.h"
 
 #include <stdio.h>
 #include <string.h>
 
+#if ENABLE_BLE
 #include "BleManager.h"
+#endif
 
 #include "ApiResponse.h"
 #include "ApplicationCoordinator.h"
@@ -716,6 +719,12 @@ void ApiRouter::handleGetSystemTime(const ApiRequest& req, ApiResponse& resp) {
 // ============================================================================
 
 void ApiRouter::handleGetAnalyticsSummary(const ApiRequest& req, ApiResponse& resp) {
+#if !ENABLE_HISTORICAL_ANALYTICS
+    ApiResponseHelper::writeError(resp, 501U, "FEATURE_DISABLED_IN_PROFILE",
+                                  "Historical analytics disabled in this production profile",
+                                  req.identity.requestId);
+    return;
+#else
     const char* reqId = req.identity.requestId;
     if (deps_.storageManager == nullptr) {
         ApiResponseHelper::writeError(resp, 503U, "STORAGE_UNAVAILABLE",
@@ -933,10 +942,18 @@ void ApiRouter::handleGetAnalyticsSummary(const ApiRequest& req, ApiResponse& re
     w.endObject();
     w.endObject();
     ApiResponseHelper::endSuccess(w, resp, 200U, reqId, getCurrentConfigRevision());
+#endif  // ENABLE_HISTORICAL_ANALYTICS
 }
 
 void ApiRouter::handleGetExport(const ApiRequest& req, ApiResponse& resp,
                                 storage::HistoricalRecordType type) {
+#if !ENABLE_HISTORICAL_EXPORT
+    (void)type;
+    ApiResponseHelper::writeError(resp, 501U, "FEATURE_DISABLED_IN_PROFILE",
+                                  "Bulk historical export disabled in this production profile",
+                                  req.identity.requestId);
+    return;
+#else
     const char* reqId = req.identity.requestId;
     if (deps_.resourceManager != nullptr && !deps_.resourceManager->allowHistoricalExport()) {
         deps_.resourceManager->recordRestrictionApplied();
@@ -1121,6 +1138,7 @@ void ApiRouter::handleGetExport(const ApiRequest& req, ApiResponse& resp,
     resp.httpStatus  = 200U;
     resp.contentType = "text/csv; charset=utf-8";
     resp.bodyLen     = pos;
+#endif  // ENABLE_HISTORICAL_EXPORT
 }
 
 // ============================================================================
@@ -1195,6 +1213,7 @@ void ApiRouter::handleGetSystemResources(const ApiRequest& req, ApiResponse& res
     // Phase 15: Non-secret BLE runtime status (never exposes passkeys or session secrets!)
     w.key("ble");
     w.beginObject();
+#if ENABLE_BLE
     if (deps_.bleManager != nullptr) {
         const ble::BleDiagnosticsSnapshot bd = deps_.bleManager->getDiagnostics();
         w.keyBool("available", bd.compiledEnabled);
@@ -1210,7 +1229,9 @@ void ApiRouter::handleGetSystemResources(const ApiRequest& req, ApiResponse& res
         w.keyUInt("bondCount", bd.bondCount);
         w.keyUInt("maxBonds", bd.maxBonds);
         w.keyUInt("negotiatedMtu", bd.negotiatedMtu);
-    } else {
+    } else
+#endif
+    {
         w.keyBool("available", ft.ble);
         w.keyBool("enabled", false);
         w.keyBool("advertising", false);
