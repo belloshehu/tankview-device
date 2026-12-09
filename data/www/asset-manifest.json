@@ -1,108 +1,108 @@
 {
   "product": "TankView 2.0",
   "phase": "Phase 18 (Prod Lite)",
-  "builtAtUtc": "2026-12-08T11:08:03.816Z",
+  "builtAtUtc": "2026-12-09T06:27:20.709Z",
   "partitionName": "webui",
   "partitionRawBytes": 196608,
   "stagedBudgetBytes": 147456,
-  "totalUncompressedBytes": 295450,
-  "totalStagedBytes": 89153,
+  "totalUncompressedBytes": 298605,
+  "totalStagedBytes": 90064,
   "assets": [
     {
-      "routePath": "/a/c-BL7MXr.js",
-      "stagedFile": "/www/a/c-BL7MXr.js.gz",
-      "gzipped": true,
-      "rawBytes": 6900,
-      "stagedBytes": 2501,
-      "sha256": "3ef210687e0f5e3029b54928d76074c015d8aa0307f9d34d3d352bdba2016b57"
-    },
-    {
-      "routePath": "/a/c-CJTF4P.js",
-      "stagedFile": "/www/a/c-CJTF4P.js.gz",
-      "gzipped": true,
-      "rawBytes": 746,
-      "stagedBytes": 364,
-      "sha256": "58344ff68c4df86773991bc739579038583d1e64f368a7b161622a15f2f4abbc"
-    },
-    {
-      "routePath": "/a/c-CNKQPH.js",
-      "stagedFile": "/www/a/c-CNKQPH.js.gz",
-      "gzipped": true,
-      "rawBytes": 554,
-      "stagedBytes": 364,
-      "sha256": "ef43d985cbdb1b4aef0f0b07e96fe42a628888810d893c1ad06967694faaeb03"
-    },
-    {
-      "routePath": "/a/c-CusIKD.js",
-      "stagedFile": "/www/a/c-CusIKD.js.gz",
-      "gzipped": true,
-      "rawBytes": 2239,
-      "stagedBytes": 590,
-      "sha256": "79860f451b33ee1c18109f8a4a7d9ae106eeaf8138801e91996bd597f220350f"
-    },
-    {
-      "routePath": "/a/c-D9Ud_l.js",
-      "stagedFile": "/www/a/c-D9Ud_l.js.gz",
-      "gzipped": true,
-      "rawBytes": 929,
-      "stagedBytes": 490,
-      "sha256": "aa0eee4259476a0f7e034e3e953ce04394df6836db9d2b659489def8f3401ad0"
-    },
-    {
-      "routePath": "/a/c-DaP99i.js",
-      "stagedFile": "/www/a/c-DaP99i.js.gz",
+      "routePath": "/a/c-B23Oo4.js",
+      "stagedFile": "/www/a/c-B23Oo4.js.gz",
       "gzipped": true,
       "rawBytes": 11224,
       "stagedBytes": 4049,
-      "sha256": "d2c000d4ba58b99f5cc542e22e8cfe72bdaeb4f394489e0df0a54770c7ff81b3"
+      "sha256": "551d7dce2df1335c88c3e893c3faae9c40bca9a532b8134dc08d6f996bd0d565"
     },
     {
-      "routePath": "/a/c-Dh9rsp.js",
-      "stagedFile": "/www/a/c-Dh9rsp.js.gz",
+      "routePath": "/a/c-BcHkAh.js",
+      "stagedFile": "/www/a/c-BcHkAh.js.gz",
+      "gzipped": true,
+      "rawBytes": 746,
+      "stagedBytes": 363,
+      "sha256": "1c2db3a3a43dba3234b558e668af82115ef9a4095519805635f622304c0eb5bc"
+    },
+    {
+      "routePath": "/a/c-BDcDEk.js",
+      "stagedFile": "/www/a/c-BDcDEk.js.gz",
       "gzipped": true,
       "rawBytes": 10165,
-      "stagedBytes": 3896,
-      "sha256": "ebfa71d43e47f43687ef2ac5a7132ebdf98b4c7222c5ff4933ca4ad2497c4a4a"
+      "stagedBytes": 3897,
+      "sha256": "b5ce3463ce6c185efc9c3979b90aebc404e1c0dd37bb457298db913104185bb8"
     },
     {
-      "routePath": "/a/c-hcgmHW.js",
-      "stagedFile": "/www/a/c-hcgmHW.js.gz",
+      "routePath": "/a/c-CP4rig.js",
+      "stagedFile": "/www/a/c-CP4rig.js.gz",
+      "gzipped": true,
+      "rawBytes": 929,
+      "stagedBytes": 487,
+      "sha256": "c618fef3615bed01c9e51652c63c50a2856426eb771caacd981c6ac5ac721911"
+    },
+    {
+      "routePath": "/a/c-CQlHzg.js",
+      "stagedFile": "/www/a/c-CQlHzg.js.gz",
+      "gzipped": true,
+      "rawBytes": 554,
+      "stagedBytes": 360,
+      "sha256": "35b3189ca28bf628dae60310ad0e2a648c4038a1ca623b9e12c87fc889f5f2d1"
+    },
+    {
+      "routePath": "/a/c-CqR6Jy.js",
+      "stagedFile": "/www/a/c-CqR6Jy.js.gz",
+      "gzipped": true,
+      "rawBytes": 2326,
+      "stagedBytes": 603,
+      "sha256": "3e1b8b071f42e3754c89a0105e477fc42cdfde5b7f8ab8349a61101355ac9e21"
+    },
+    {
+      "routePath": "/a/c-CSI8Ff.js",
+      "stagedFile": "/www/a/c-CSI8Ff.js.gz",
+      "gzipped": true,
+      "rawBytes": 34818,
+      "stagedBytes": 11015,
+      "sha256": "287cdba748543096fc0b7c1cbd6a38feb56ffbfde127a41957cb57f02fe9eae3"
+    },
+    {
+      "routePath": "/a/c-DmCVSZ.js",
+      "stagedFile": "/www/a/c-DmCVSZ.js.gz",
+      "gzipped": true,
+      "rawBytes": 6900,
+      "stagedBytes": 2499,
+      "sha256": "a5f01bedec14a1a508d7bae7e402e560abd520fd1240a47cefdeb1935d5e72c3"
+    },
+    {
+      "routePath": "/a/c-k4OfwV.js",
+      "stagedFile": "/www/a/c-k4OfwV.js.gz",
       "gzipped": true,
       "rawBytes": 363,
-      "stagedBytes": 281,
-      "sha256": "fd733b58380bdeb6bfea5b8c314a2e9bc8f1991e748a86efaac0b6981c85aec3"
+      "stagedBytes": 280,
+      "sha256": "1ec1779e755848cdd7fa61dbd9d06ffad2ff78c3964144ab8c260e6d6459047f"
     },
     {
-      "routePath": "/a/c-iXYpZ6.js",
-      "stagedFile": "/www/a/c-iXYpZ6.js.gz",
-      "gzipped": true,
-      "rawBytes": 31851,
-      "stagedBytes": 10117,
-      "sha256": "5cefb74b25ce562bdb2661ca1846fd5a745606911f5069656c1d2133a4080e31"
-    },
-    {
-      "routePath": "/a/c-nW5lfH.js",
-      "stagedFile": "/www/a/c-nW5lfH.js.gz",
+      "routePath": "/a/c-UmpZ4S.js",
+      "stagedFile": "/www/a/c-UmpZ4S.js.gz",
       "gzipped": true,
       "rawBytes": 10169,
-      "stagedBytes": 3355,
-      "sha256": "d6fcd5a6ce68aab26c31dd7bd5e521cd1d5d803163b967e394fc8ffd8fb2a2a7"
+      "stagedBytes": 3354,
+      "sha256": "b0c78fd8f7077b92159ecf279df798a47d181dfc77e085642b29ebf7a4be5d89"
     },
     {
-      "routePath": "/a/DufssY.css",
-      "stagedFile": "/www/a/DufssY.css.gz",
+      "routePath": "/a/CThef0.css",
+      "stagedFile": "/www/a/CThef0.css.gz",
       "gzipped": true,
-      "rawBytes": 31823,
-      "stagedBytes": 6943,
-      "sha256": "d3f794dd56bd0d0d8cdfb0d48c56a5ca770acf9e504abeb57f9f65c307b2e999"
+      "rawBytes": 31924,
+      "stagedBytes": 6961,
+      "sha256": "33a042aa7aa32d68075a36f85a53bbdfcdcd0af04a1a375577bd3186f872dfbd"
     },
     {
-      "routePath": "/a/i--mFEMJ.js",
-      "stagedFile": "/www/a/i--mFEMJ.js.gz",
+      "routePath": "/a/i-Dhktrv.js",
+      "stagedFile": "/www/a/i-Dhktrv.js.gz",
       "gzipped": true,
       "rawBytes": 183152,
-      "stagedBytes": 51299,
-      "sha256": "f8a947ca900eb4307539d5c1b1521420ccec0b54d7c0e1e7b7d13699276f2573"
+      "stagedBytes": 51300,
+      "sha256": "193091e56c0be2532155d4638e6c8c045d05e8c15c7dfba680121755357fe2d1"
     },
     {
       "routePath": "/favicon.png",
@@ -117,8 +117,8 @@
       "stagedFile": "/www/index.html.gz",
       "gzipped": true,
       "rawBytes": 576,
-      "stagedBytes": 349,
-      "sha256": "09a0d37dcecd6773196f6970738708eedacb7d2100dfb206287ab4e6d2370753"
+      "stagedBytes": 341,
+      "sha256": "7522d945beb57bf06f3601ade0758b1219def38e5f565c394f6cd9ecfb6c5b7b"
     },
     {
       "routePath": "/theme-init.js",

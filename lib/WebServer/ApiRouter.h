@@ -153,6 +153,8 @@ private:
                                const security::AuthContext& auth);
     void handlePostNetworkReconnect(const ApiRequest& req, ApiResponse& resp,
                                     const security::AuthContext& auth);
+    void handlePutNetworkMode(const ApiRequest& req, ApiResponse& resp,
+                              const security::AuthContext& auth);
     void handleGetSystemHealth(const ApiRequest& req, ApiResponse& resp);
     void handleGetSystemTasks(const ApiRequest& req, ApiResponse& resp);
     void handleGetSystemStorage(const ApiRequest& req, ApiResponse& resp);

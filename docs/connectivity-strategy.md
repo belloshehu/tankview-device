@@ -10,15 +10,25 @@
 - TankView 2.0 operates **100% autonomously without internet access**. Automatic/manual pump control, sensor acquisition, safety lockouts, GLCD monitoring, and local Wi-Fi/BLE control never depend on external servers or CDNs.
 - No Firebase or cloud client dependency is linked in Phase 18 (`ENABLE_FIREBASE=0`).
 
-## 2. Mandatory Wi-Fi Capabilities (All Production Profiles)
+## 2. Five-Mode Production Connectivity Architecture (Standalone AP First-Class)
+SoftAP mode is **not restricted to Wi-Fi provisioning**. TankView 2.0 supports five persisted connectivity modes selectable from both the GLCD two-button UI (`Connectivity -> Wi-Fi mode / Direct AP info / Toggle Direct AP`) and the authorized REST API / Dashboard (`PUT /api/v1/network/mode`):
+
+| Mode | Firmware Enum / Profile | Active Services | Memory & Safety Policy |
+|---|---|---|---|
+| **Wi-Fi OFF** | `WIFI_DISABLED` | Radio OFF, HTTPS/HTTP OFF, mDNS OFF, NTP OFF | Reclaims Wi-Fi + HTTP/TLS DRAM; Core 1 safety/pump/sensing/GLCD unaffected |
+| **Standalone AP** *(Factory Default)* | `ACCESS_POINT` (`AP_LOCAL_ACTIVE`) | WPA2 SoftAP (`TankView-<ID>` @ `192.168.4.1`), HTTPS (`443`), mDNS (`tankview-<id>.local`), WS (`/ws/v1`); STA & NTP OFF | Direct smartphone/PC dashboard & authorized REST API with zero router/internet; **no wildcard DNS hijack** so iOS/Android do not trap browsers in a CNA webview |
+| **Station (STA)** | `STATION` | Router/MiFi STA, HTTPS (`443`), mDNS, optional NTP; SoftAP OFF | Bounded exponential backoff (`5 s .. 300 s`) + 3 s silent link reconciliation |
+| **AP + Station** | `AP_STATION` (`EXPLICIT_LOCAL_AP`) | Both WPA2 SoftAP (`192.168.4.1`) and STA, HTTPS (`443`), mDNS | **Resource-gated** (`FreeHeap >= 48 KiB`, `Pressure <= ELEVATED`, BLE OFF); `503 RESOURCE_RESTRICTED` if budget unmet |
+| **Bluetooth LE** | `OperatingProfile::MOBILE` (`prod_connected` only) | Single-client NimBLE GATT (`ENABLE_BLE=1`); Wi-Fi & HTTPS OFF | Mutually exclusive boot radio (`tv_prof/boot_mode`) on `0 B` PSRAM |
+
+### Security & Offline Controls Across All Modes
 | Capability | Implementation | Security & Reliability Controls |
 |---|---|---|
-| Wi-Fi Station (STA) Mode | `Esp32WiFiDriver` + `WiFiManager` (Core 0 `NetworkTask`) | Home routers & external 4G MiFi routers (verified on `MTN_4G_854DDB`, ch 11, `-46..-64 dBm`) |
-| Wi-Fi Access Point (AP) Mode | WPA2-PSK per-device unique 10-char CSPRNG passphrase (`tv_net/ap_sec`) | **No open/unrestricted hotspot**; direct smartphone connection (`192.168.4.1`) |
-| Secure Provisioning | GLCD + `SW1`/`SW2` → `Connectivity` → `Start provision` (`ProvisioningManager` + `CaptivePortal`) | Time-limited (`600 s` abs / `300 s` idle), `X-Portal-Token`, rate-limited, no long password entry on 2-button GLCD |
-| Automatic Reconnection | Bounded exponential backoff (`5 s .. 300 s`) + `EVT_STA_LOST_IP` + 3 s silent link reconciliation | `stopSoftApPreservingSta()` prevents channel-6 AP teardown from dropping active STA link |
-| Local Discovery | `MdnsService` (`tankview-<id>.local`) | Advertises `_https._tcp` (port `443`) when TLS active, `_http._tcp` (port `80`) otherwise |
-| Scoped Network Reset | `FactoryResetManager::RESET_NETWORK` & GLCD `Reset Wi-Fi?` | Erases `tv_net` STA credentials/hostname ONLY; preserves sensors, calibrations, auth, history, `tv_mfg`, and safety lockouts |
+| Standalone Direct AP | `WiFiManager` + `NetworkConfigStore` (Core 0 `NetworkTask`) | Unique per-device 10-char CSPRNG WPA2-PSK key (`tv_net/ap_sec`, shown **ONLY** on physical GLCD, never in REST/WS/Serial); `https://192.168.4.1` + `https://tankview-<id>.local` |
+| TLS Socket Concurrency | `TLS_MAX_CONCURRENT_SOCKETS = 2` (`prod_wifi`, `ENABLE_BLE=0`) / `1` (`prod_connected`) | Enables parallel WSS + REST/asset fetches on Android/iOS browsers within `103 KiB` idle `prod_wifi` heap |
+| Secure Provisioning | GLCD → `Connectivity` → `Start provision` (`ProvisioningManager` + `CaptivePortal`) | Time-limited (`600 s` abs / `300 s` idle), catch-all `404` -> `http://192.168.4.1/` redirect, `X-Portal-Token`, rate-limited, one-click `/api/prov/local-ap` handoff |
+| Local Discovery | `MdnsService` (`tankview-<id>.local`) | Active in both STA and Standalone AP / AP+STA modes; advertises `_https._tcp` (`443`) when TLS active |
+| Scoped Network Reset | `FactoryResetManager::RESET_NETWORK` & GLCD `Reset Wi-Fi?` | Resets `tv_net` ONLY (returns to Standalone AP on next boot); preserves sensors, calibrations, auth, history, `tv_mfg`, and safety lockouts |
 
 ## 3. Bluetooth Low Energy (BLE) Optimization & Coexistence Strategy
 Physical bench testing on `TV-035DEC` (`0 B` PSRAM) established a decisive hardware constraint:

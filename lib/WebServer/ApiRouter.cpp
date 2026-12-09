@@ -874,6 +874,17 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
         }
         return;
     }
+    if (strcmp(sub, "/network/mode") == 0) {
+        if (req.method != HttpMethod::HTTP_M_PUT) {
+            ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use PUT", reqId);
+            return;
+        }
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_ADMINISTRATOR, true,
+                              ratelimit::RateLimitCategory::RL_CONFIG_MUTATION, auth)) {
+            handlePutNetworkMode(req, resp, auth);
+        }
+        return;
+    }
 
     if (strcmp(sub, "/system/health") == 0) {
         if (req.method != HttpMethod::HTTP_M_GET) {

@@ -61,9 +61,11 @@ enum class MenuView : uint8_t {
     // Phase 7 Predictive Intelligence views (Section 31)
     PREDICTIVE_OVERVIEW,
     PREDICTIVE_DETAILS,
-    // Phase 8 Connectivity & Provisioning views (Section 22)
+    // Phase 8/18 Connectivity, Standalone Direct AP & Provisioning views
     CONNECTIVITY_MENU,
     CONNECTIVITY_STATUS,
+    CONNECTIVITY_MODE,
+    DIRECT_AP_INFO,
     PROVISIONING_ACTIVE,
     TIME_SYNC_STATUS,
     // Phase 10 Authentication, Physical Authorization & Security views (Section 35)
@@ -197,6 +199,7 @@ private:
     void renderPredictiveOverview(display::IGraphicalDisplay& display);
     void renderPredictiveDetails(display::IGraphicalDisplay& display);
     void renderConnectivityStatus(display::IGraphicalDisplay& display);
+    void renderDirectApInfo(display::IGraphicalDisplay& display);
     void renderProvisioningActive(display::IGraphicalDisplay& display);
     void renderTimeSyncStatus(display::IGraphicalDisplay& display);
     void renderSecurityStatus(display::IGraphicalDisplay& display);

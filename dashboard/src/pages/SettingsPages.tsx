@@ -53,6 +53,7 @@ import {
   revokeUserSessions,
   triggerNetworkReconnect,
   triggerNetworkScan,
+  updateNetworkMode,
   updateSensorSelection,
   updateUserAccount,
 } from '../services/settingsService';
@@ -75,6 +76,7 @@ import type {
   SystemStorageData,
   TankGeometryType,
   UserAccountItem,
+  WifiOperatingMode,
 } from '../types/telemetry';
 import { navigate } from '../app/router';
 
@@ -728,10 +730,18 @@ export function NetworkSettingsPage(): JSX.Element {
   const [networks, setNetworks] = useState<ScannedWifiNetwork[]>([]);
   const [scanning, setScanning] = useState(false);
   const [confirmReconnect, setConfirmReconnect] = useState(false);
+  const [selectedMode, setSelectedMode] = useState<WifiOperatingMode>('AP');
+  const [staSsid, setStaSsid] = useState('');
+  const [staPassword, setStaPassword] = useState('');
+  const [confirmModeOpen, setConfirmModeOpen] = useState(false);
+  const [savingMode, setSavingMode] = useState(false);
 
   const load = useCallback(async () => {
     const [cfg, scan] = await Promise.all([fetchNetworkConfig(), fetchNetworkScanResults()]);
     setNetCfg(cfg);
+    if (cfg.operatingMode === 'DISABLED' || cfg.operatingMode === 'AP' || cfg.operatingMode === 'STA' || cfg.operatingMode === 'AP+STA') {
+      setSelectedMode(cfg.operatingMode);
+    }
     setNetworks(scan.networks);
   }, []);
 
@@ -763,16 +773,61 @@ export function NetworkSettingsPage(): JSX.Element {
     }
   };
 
+  const handleApplyMode = async (): Promise<void> => {
+    setSavingMode(true);
+    try {
+      const payload: { mode: WifiOperatingMode; staSsid?: string; staPassword?: string } = {
+        mode: selectedMode,
+      };
+      if ((selectedMode === 'STA' || selectedMode === 'AP+STA') && staSsid.trim().length > 0) {
+        payload.staSsid = staSsid.trim();
+        payload.staPassword = staPassword;
+      }
+      const res = await updateNetworkMode(payload);
+      setStaPassword('');
+      setConfirmModeOpen(false);
+      pushToast(
+        'Connectivity Mode Updated',
+        'success',
+        selectedMode === 'AP' || selectedMode === 'AP+STA'
+          ? `Mode persisted (${res.targetMode}). Direct AP URL: ${res.directApUrl}`
+          : `Mode persisted (${res.targetMode}). Reconnect to the controller on the new link.`,
+      );
+      void load();
+    } catch (err) {
+      pushToast('Mode Change Rejected', 'danger', isApiClientError(err) ? err.appError.userMessage : 'Could not update Wi-Fi mode.');
+    } finally {
+      setSavingMode(false);
+    }
+  };
+
   const scanCols: readonly DataTableColumn<ScannedWifiNetwork>[] = [
-    { key: 'ssid', header: 'SSID', render: (n) => <span class="font-medium">{n.ssid}</span> },
+    {
+      key: 'ssid',
+      header: 'SSID',
+      render: (n) => (
+        <button
+          type="button"
+          class="font-medium underline-offset-2 hover:underline text-left"
+          onClick={() => setStaSsid(n.ssid)}
+        >
+          {n.ssid}
+        </button>
+      ),
+    },
     { key: 'rssi', header: 'Signal (RSSI)', align: 'right', render: (n) => `${n.rssiDbm} dBm` },
     { key: 'ch', header: 'Channel', align: 'right', render: (n) => String(n.channel) },
   ];
 
+  const activeApState = netCfg?.apState ?? netStat?.apState ?? 'OFF';
+  const apSsid = netCfg?.apSsid ?? netStat?.apSsid ?? 'TankView-AP';
+  const apIp = netCfg?.apIp ?? netStat?.apIp ?? '192.168.4.1';
+  const apClients = netCfg?.apClientCount ?? netStat?.apClientCount ?? 0;
+
   return (
     <div class="space-y-6">
       <PageHeader
-        title="Connectivity & Wi-Fi"
+        title="Connectivity & Direct Wi-Fi"
         actions={
           <div class="flex items-center gap-2">
             {canEdit && (
@@ -792,31 +847,89 @@ export function NetworkSettingsPage(): JSX.Element {
         }
       />
 
-      <Alert variant="info" title="Credential Redaction Enforced">
-        Stored Wi-Fi passwords and AP secrets are write-only on the ESP32 and are never returned by REST APIs or shown in this interface.
+      <Alert variant="info" title="Offline Autonomy & Credential Redaction">
+        TankView operates 100% locally without internet. Stored Wi-Fi passwords and the unique per-device WPA2 AP key are write-only and never returned over REST; view the Direct AP key on the controller GLCD.
       </Alert>
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <Card title="Active Link Status">
+        <Card title="Active Link & Direct AP Status">
           <dl class="space-y-2 text-sm">
             <div class="flex justify-between"><dt style={{ color: 'var(--tv-text-muted)' }}>Operating Mode</dt><dd class="font-medium">{netCfg?.operatingMode ?? netStat?.operatingMode ?? '—'}</dd></div>
-            <div class="flex justify-between"><dt style={{ color: 'var(--tv-text-muted)' }}>Configured SSID</dt><dd class="font-medium">{netCfg?.configuredSsid || 'None'}</dd></div>
-            <div class="flex justify-between"><dt style={{ color: 'var(--tv-text-muted)' }}>STA IP / AP IP</dt><dd class="font-mono text-xs">{netStat?.staIp ?? '—'} / {netStat?.apIp ?? '—'}</dd></div>
+            <div class="flex justify-between"><dt style={{ color: 'var(--tv-text-muted)' }}>Direct AP SSID</dt><dd class="font-mono text-xs">{apSsid}</dd></div>
+            <div class="flex justify-between"><dt style={{ color: 'var(--tv-text-muted)' }}>Direct AP State</dt><dd><StatusIndicator tone={activeApState === 'LOCAL_ACTIVE' ? 'success' : 'neutral'} label={`${activeApState} (${apClients} client${apClients === 1 ? '' : 's'})`} /></dd></div>
+            <div class="flex justify-between"><dt style={{ color: 'var(--tv-text-muted)' }}>Direct AP / STA IP</dt><dd class="font-mono text-xs">{apIp} / {netStat?.staIp ?? '0.0.0.0'}</dd></div>
+            <div class="flex justify-between"><dt style={{ color: 'var(--tv-text-muted)' }}>Configured Router SSID</dt><dd class="font-medium">{netCfg?.configuredSsid || 'None'}</dd></div>
             <div class="flex justify-between"><dt style={{ color: 'var(--tv-text-muted)' }}>mDNS Hostname</dt><dd class="font-mono text-xs">{netCfg?.hostname ?? netStat?.hostname ?? 'tankview.local'}</dd></div>
             <div class="flex justify-between"><dt style={{ color: 'var(--tv-text-muted)' }}>NTP Sync</dt><dd><StatusIndicator tone={netCfg?.ntpEnabled ? 'success' : 'neutral'} label={netCfg?.ntpEnabled ? 'Enabled (Optional LAN)' : 'Disabled (Offline)'} /></dd></div>
           </dl>
         </Card>
 
-        <Card title="Nearby Wi-Fi Networks (Cached Core 0 Scan)">
-          <DataTable
-            caption="Scanned Wi-Fi networks"
-            columns={scanCols}
-            rows={networks}
-            rowKey={(n) => `${n.ssid}-${n.channel}`}
-            emptyTitle="No scan results cached"
-          />
+        <Card title="Preferred Connectivity Mode (Persisted)">
+          <div class="space-y-3 text-sm">
+            <Select
+              label="Wi-Fi Operating Mode"
+              value={selectedMode}
+              disabled={!canEdit || savingMode}
+              onChange={(v) => setSelectedMode(v as WifiOperatingMode)}
+              options={[
+                { value: 'DISABLED', label: 'Wi-Fi OFF (Offline Only — Max Heap)' },
+                { value: 'AP', label: 'Standalone Direct AP (TankView Hotspot)' },
+                { value: 'STA', label: 'Station (Router / MiFi LAN)' },
+                { value: 'AP+STA', label: 'AP + Station (Resource-Gated)' },
+              ]}
+            />
+            {(selectedMode === 'STA' || selectedMode === 'AP+STA') && canEdit && (
+              <div class="space-y-2 pt-1">
+                <Input
+                  label="Router / MiFi SSID (optional if already saved)"
+                  value={staSsid}
+                  onInput={setStaSsid}
+                  placeholder={netCfg?.configuredSsid || 'Click a network below or type SSID'}
+                />
+                <PasswordInput
+                  label="WPA2 Password (8-63 chars)"
+                  value={staPassword}
+                  onInput={setStaPassword}
+                  placeholder="Leave blank to keep saved credentials"
+                />
+              </div>
+            )}
+            {canEdit && (
+              <div class="pt-1">
+                <Button variant="primary" size="sm" loading={savingMode} onClick={() => setConfirmModeOpen(true)}>
+                  <Wifi size={15} />
+                  Apply &amp; Save Mode
+                </Button>
+              </div>
+            )}
+          </div>
         </Card>
       </div>
+
+      <Card title="Nearby Wi-Fi Networks (Cached Core 0 Scan)">
+        <DataTable
+          caption="Scanned Wi-Fi networks"
+          columns={scanCols}
+          rows={networks}
+          rowKey={(n) => `${n.ssid}-${n.channel}`}
+          emptyTitle="No scan results cached"
+        />
+      </Card>
+
+      <ConfirmationDialog
+        open={confirmModeOpen}
+        title={`Switch Connectivity Mode to ${selectedMode}?`}
+        message={
+          selectedMode === 'DISABLED'
+            ? 'Turning Wi-Fi OFF will disconnect this dashboard until re-enabled via the controller GLCD and buttons. Core 1 sensing and pump safety continue uninterrupted.'
+            : selectedMode === 'AP'
+              ? `Controller will switch to Standalone Direct AP (${apSsid} at https://${apIp}). Connect your phone or PC directly to ${apSsid} using the key shown on the GLCD.`
+              : 'Controller will persist and apply the new Wi-Fi mode on Core 0. Your browser connection may briefly switch. Core 1 pump safety continues uninterrupted.'
+        }
+        confirmLabel="Apply Mode"
+        onCancel={() => setConfirmModeOpen(false)}
+        onConfirm={() => void handleApplyMode()}
+      />
 
       <ConfirmationDialog
         open={confirmReconnect}

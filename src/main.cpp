@@ -947,13 +947,26 @@ void controlSafetyTaskStep(void * /*ctx*/) {
       break;
     }
     case GatewayCommandType::GCMD_NETWORK_SCAN:
-    case GatewayCommandType::GCMD_NETWORK_RECONNECT: {
+    case GatewayCommandType::GCMD_NETWORK_RECONNECT:
+    case GatewayCommandType::GCMD_NETWORK_SET_MODE: {
       NetworkCommand nc{};
-      nc.type = (gcmd.type == GatewayCommandType::GCMD_NETWORK_SCAN)
-                    ? NetworkCommandType::START_SCAN
-                    : NetworkCommandType::RECONNECT_NETWORK;
+      if (gcmd.type == GatewayCommandType::GCMD_NETWORK_SCAN) {
+        nc.type = NetworkCommandType::START_SCAN;
+      } else if (gcmd.type == GatewayCommandType::GCMD_NETWORK_RECONNECT) {
+        nc.type = NetworkCommandType::RECONNECT_NETWORK;
+      } else {
+        nc.type = NetworkCommandType::SET_WIFI_MODE;
+        nc.targetMode = static_cast<WiFiOperatingMode>(gcmd.targetWifiMode);
+        if (gcmd.staSsid[0] != '\0') {
+          strncpy(nc.ssid, gcmd.staSsid, sizeof(nc.ssid) - 1U);
+          strncpy(nc.password, gcmd.staPassword, sizeof(nc.password) - 1U);
+        }
+        tankview::auth::CryptoRng::secureZero(gcmd.staPassword,
+                                              sizeof(gcmd.staPassword));
+      }
       nc.authorized = gcmd.auth.authenticated;
       const bool ok = gInterCoreHub.enqueueNetworkCommand(nc);
+      tankview::auth::CryptoRng::secureZero(nc.password, sizeof(nc.password));
       if (ok) {
         gTaskManager.notifyTask(TaskId::NETWORK);
       }
@@ -1228,7 +1241,22 @@ void networkTaskStep(void * /*ctx*/) {
     } else if (cmd.type == NetworkCommandType::SYNCHRONIZE_TIME) {
       gNtpSyncManager.requestImmediateSync();
     } else {
+      if (cmd.type == NetworkCommandType::SET_WIFI_MODE &&
+          gProvisioningManager.isActive()) {
+        gProvisioningManager.stopProvisioning(false);
+      }
+      if (cmd.type == NetworkCommandType::SET_WIFI_MODE &&
+          cmd.targetMode == WiFiOperatingMode::AP_STATION) {
+        const ResourceTelemetrySnapshot rs = gResourceManager.getSnapshot();
+        if (rs.pressureState == ResourcePressureState::PRESSURE_HIGH ||
+            rs.pressureState == ResourcePressureState::PRESSURE_CRITICAL ||
+            rs.freeInternalHeapBytes < app_config::WIFI_AP_STA_MIN_FREE_HEAP_BYTES) {
+          tankview::auth::CryptoRng::secureZero(cmd.password, sizeof(cmd.password));
+          continue;
+        }
+      }
       gWiFiManager.executeCommand(cmd);
+      tankview::auth::CryptoRng::secureZero(cmd.password, sizeof(cmd.password));
     }
   }
 
@@ -1245,22 +1273,26 @@ void networkTaskStep(void * /*ctx*/) {
     gCaptivePortal.stop();
   }
 
-  // Manage mDNS & async NTP when STA has a valid local IP
-  const bool hasIp =
+  // Manage mDNS across STA and Standalone Local AP (iOS/Android Bonjour resolution),
+  // while keeping async NTP strictly gated on STA connectivity.
+  const bool hasStaIp =
       (gWiFiManager.getStaState() == StaLinkState::STA_CONNECTED);
-  if (hasIp && !gMdnsStartedForIp) {
+  const bool hasLocalAp =
+      (gWiFiManager.getApState() == ApLinkState::AP_LOCAL_ACTIVE);
+  const bool needMdns = (hasStaIp || hasLocalAp);
+  if (needMdns && !gMdnsStartedForIp) {
     const bool ok =
         gMdnsService.start(gDeviceIdentity.getHostname(),
                            gDeviceIdentity.getDeviceId(), FW_VERSION_STRING);
     gWiFiManager.setMdnsActive(ok);
     gMdnsStartedForIp = ok;
-  } else if (!hasIp && gMdnsStartedForIp) {
+  } else if (!needMdns && gMdnsStartedForIp) {
     gMdnsService.stop();
     gWiFiManager.setMdnsActive(false);
     gMdnsStartedForIp = false;
   }
 
-  gNtpSyncManager.tick(hasIp);
+  gNtpSyncManager.tick(hasStaIp);
   gWiFiManager.setTimeSyncTelemetry(gTimeService.getValidity(),
                                     gTimeService.getLastSyncEpochSec(),
                                     gTimeService.getSyncAgeSec());

@@ -15,6 +15,7 @@ import type {
   MaintenanceRecordData,
   MaintenanceScheduleData,
   NetworkConfigData,
+  NetworkModeUpdateResponse,
   OperatingProfile,
   PumpConfigResponse,
   PumpPerformanceDiagData,
@@ -26,6 +27,7 @@ import type {
   SystemResourcesData,
   SystemStorageData,
   UserAccountItem,
+  WifiOperatingMode,
 } from '../types/telemetry';
 import type { UserRole } from '../types/auth';
 
@@ -151,6 +153,17 @@ export async function triggerNetworkScan(): Promise<CommandQueuedData> {
 
 export async function triggerNetworkReconnect(): Promise<CommandQueuedData> {
   return apiRequest<CommandQueuedData>('/api/v1/network/reconnect', { method: 'POST', body: {} });
+}
+
+export async function updateNetworkMode(payload: {
+  mode: WifiOperatingMode;
+  staSsid?: string;
+  staPassword?: string;
+}): Promise<NetworkModeUpdateResponse> {
+  return apiRequest<NetworkModeUpdateResponse>('/api/v1/network/mode', {
+    method: 'PUT',
+    body: payload,
+  });
 }
 
 export async function fetchUsers(): Promise<{ users: UserAccountItem[] }> {

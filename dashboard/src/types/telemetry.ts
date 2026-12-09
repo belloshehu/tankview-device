@@ -272,18 +272,27 @@ export interface PredictionSummaryData {
   activeRecommendation?: string | null;
 }
 
+export type WifiOperatingMode = 'DISABLED' | 'AP' | 'STA' | 'AP+STA';
+
 export interface NetworkStatusData {
   operatingMode: string;
   networkState: string;
+  apState?: string;
+  apPolicy?: string;
   availability: string;
   connectedSsid: string;
+  apSsid?: string;
   staIp: string;
   apIp: string;
+  apClientCount?: number;
   hostname: string;
   rssiDbm: number;
   connectionDurationSec: number;
   reconnectionCount: number;
   mdnsActive: boolean;
+  bleSupported?: boolean;
+  directApUrl?: string;
+  supportedModes?: string[];
   timeValidity: TimeValidity;
 }
 
@@ -568,6 +577,11 @@ export interface CalibrationPreviewData {
 
 export interface NetworkConfigData {
   operatingMode: string;
+  apPolicy?: string;
+  apSsid?: string;
+  apIp?: string;
+  apState?: string;
+  apClientCount?: number;
   hasStaCredentials: boolean;
   configuredSsid: string;
   hostname: string;
@@ -575,6 +589,15 @@ export interface NetworkConfigData {
   mdnsActive: boolean;
   ntpEnabled: boolean;
   timezoneOffsetMinutes: number;
+  bleSupported?: boolean;
+  supportedModes?: string[];
+}
+
+export interface NetworkModeUpdateResponse {
+  commandId: string;
+  status: string;
+  targetMode: string;
+  directApUrl: string;
 }
 
 export interface ScannedWifiNetwork {

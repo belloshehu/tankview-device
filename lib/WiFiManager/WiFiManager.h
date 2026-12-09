@@ -38,10 +38,13 @@ public:
     // Structured command interface (all 12 Section 21 commands)
     NetworkCommandResult executeCommand(const NetworkCommand& cmd);
 
-    // Provisioning coordination helpers (used by ProvisioningManager)
+    // Provisioning & standalone Direct AP coordination helpers
     bool enterProvisioningAp(const char* wpa2Password);
     bool exitProvisioningAp(bool preserveConnectedSta);
     bool enableLocalAccessPointMode();
+    bool toggleStandaloneAp();
+    // STRICTLY for physical ST7567 GLCD rendering — NEVER emit over REST/WS/BLE/Serial!
+    bool getDeviceApPasswordForGlcd(char* outBuf, size_t maxLen);
     bool beginCandidateStaTest(const char* ssid, const char* password);
     bool commitCandidateCredentials(const char* ssid, const char* password);
     void abortCandidateStaTest();

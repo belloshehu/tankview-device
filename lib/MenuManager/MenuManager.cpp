@@ -28,12 +28,18 @@ const char* const kSecurityMenuItems[6] = {"Security status", "Auth setup",   "P
 const char* const kSecurityMenuWithOta[9] = {"Security status", "Auth setup",     "Pwd recovery",
                                              "Transfer owner",  "Revoke all",     "FW / OTA",
                                              "Auth OTA upd",    "Auth reset",     "Back"};
-const char* const kConnectivityMenuItems[8] = {"Wi-Fi status",    "Start provision", "Reconnect",
-                                               "Disable Wi-Fi",   "Enable Wi-Fi",    "Time sync",
-                                               "Reset network",   "Back"};
-const char* const kConnectivityMenuWithBle[9] = {"Wi-Fi status",    "Start provision", "Reconnect",
-                                                 "Disable Wi-Fi",   "Enable Wi-Fi",    "Time sync",
-                                                 "Reset network",   "Bluetooth",       "Back"};
+const char* const kConnectivityMenuItems[9] = {"Wi-Fi status",    "Direct AP info",
+                                               "Toggle Direct AP", "Wi-Fi mode",
+                                               "Start provision", "Reconnect",
+                                               "Time sync",       "Reset network",
+                                               "Back"};
+const char* const kConnectivityMenuWithBle[10] = {"Wi-Fi status",    "Direct AP info",
+                                                  "Toggle Direct AP", "Wi-Fi mode",
+                                                  "Start provision", "Reconnect",
+                                                  "Time sync",       "Reset network",
+                                                  "Bluetooth",       "Back"};
+const char* const kWifiModeItems[5] = {"Wi-Fi OFF", "Standalone AP", "Station (STA)", "AP + STA",
+                                       "Back"};
 const char* const kBluetoothMenuItems[7] = {"BLE status",  "Pair device", "Enable BLE",
                                             "Disable BLE", "Disconnect",  "Clear bonds", "Back"};
 const char* const kPumpControlItems[4] = {"Manual start", "Stop pump", "Reset fault", "Back"};
@@ -160,7 +166,9 @@ uint8_t MenuManager::currentMenuItemCount() const {
         case MenuView::MAIN_MENU:
             return 8U;
         case MenuView::CONNECTIVITY_MENU:
-            return (bleManager_ != nullptr) ? 9U : 8U;
+            return (bleManager_ != nullptr) ? 10U : 9U;
+        case MenuView::CONNECTIVITY_MODE:
+            return 5U;
         case MenuView::BLUETOOTH_MENU:
             return 7U;
         case MenuView::SECURITY_MENU:
@@ -405,6 +413,24 @@ void MenuManager::handleMenuSelect() {
             if (cursor_ == 0U) {
                 navigateTo(MenuView::CONNECTIVITY_STATUS);
             } else if (cursor_ == 1U) {
+                navigateTo(MenuView::DIRECT_AP_INFO);
+            } else if (cursor_ == 2U) {
+                if (wifiManager_ != nullptr) {
+                    if (provisioningManager_ != nullptr && provisioningManager_->isActive()) {
+                        provisioningManager_->stopProvisioning(false);
+                    }
+                    const bool ok = wifiManager_->toggleStandaloneAp();
+                    const bool apNow =
+                        (wifiManager_->getApState() == network::ApLinkState::AP_LOCAL_ACTIVE);
+                    setStatusBanner(ok ? (apNow ? "Direct AP ON" : "Direct AP OFF") : "AP toggle err",
+                                    nowMs);
+                    if (ok && apNow) {
+                        navigateTo(MenuView::DIRECT_AP_INFO);
+                    }
+                }
+            } else if (cursor_ == 3U) {
+                navigateTo(MenuView::CONNECTIVITY_MODE);
+            } else if (cursor_ == 4U) {
                 if (provisioningManager_ != nullptr) {
                     if (!provisioningManager_->isActive()) {
                         provisioningManager_->startProvisioning();
@@ -413,48 +439,58 @@ void MenuManager::handleMenuSelect() {
                 } else {
                     setStatusBanner("Prov unavail", nowMs);
                 }
-            } else if (cursor_ == 2U) {
+            } else if (cursor_ == 5U) {
                 if (wifiManager_ != nullptr) {
                     network::NetworkCommand cmd{};
-                    cmd.commandId  = nextCmdId_++;
-                    cmd.type       = network::NetworkCommandType::RECONNECT_NETWORK;
-                    cmd.source     = network::NetworkCommandSource::SRC_GLCD_BUTTON;
+                    cmd.commandId   = nextCmdId_++;
+                    cmd.type        = network::NetworkCommandType::RECONNECT_NETWORK;
+                    cmd.source      = network::NetworkCommandSource::SRC_GLCD_BUTTON;
                     cmd.createdAtMs = nowMs;
-                    cmd.authorized = true;
+                    cmd.authorized  = true;
                     const network::NetworkCommandResult r = wifiManager_->executeCommand(cmd);
                     setStatusBanner(r.detail, nowMs);
                 }
-            } else if (cursor_ == 3U) {
-                if (wifiManager_ != nullptr) {
-                    network::NetworkCommand cmd{};
-                    cmd.commandId  = nextCmdId_++;
-                    cmd.type       = network::NetworkCommandType::DISABLE_WIFI;
-                    cmd.source     = network::NetworkCommandSource::SRC_GLCD_BUTTON;
-                    cmd.createdAtMs = nowMs;
-                    cmd.authorized = true;
-                    wifiManager_->executeCommand(cmd);
-                    setStatusBanner("Wi-Fi disabled", nowMs);
-                }
-            } else if (cursor_ == 4U) {
-                if (wifiManager_ != nullptr) {
-                    network::NetworkCommand cmd{};
-                    cmd.commandId  = nextCmdId_++;
-                    cmd.type       = network::NetworkCommandType::ENABLE_WIFI;
-                    cmd.source     = network::NetworkCommandSource::SRC_GLCD_BUTTON;
-                    cmd.createdAtMs = nowMs;
-                    cmd.authorized = true;
-                    wifiManager_->executeCommand(cmd);
-                    setStatusBanner("Wi-Fi enabled", nowMs);
-                }
-            } else if (cursor_ == 5U) {
-                navigateTo(MenuView::TIME_SYNC_STATUS);
             } else if (cursor_ == 6U) {
+                navigateTo(MenuView::TIME_SYNC_STATUS);
+            } else if (cursor_ == 7U) {
                 openConfirmation(PendingConfirmAction::RESET_NETWORK_CONFIG,
                                  MenuView::CONNECTIVITY_MENU, "Reset Wi-Fi?");
-            } else if (cursor_ == 7U && bleManager_ != nullptr) {
+            } else if (cursor_ == 8U && bleManager_ != nullptr) {
                 navigateTo(MenuView::BLUETOOTH_MENU);
             } else {
                 navigateTo(MenuView::MAIN_MENU);
+            }
+            break;
+
+        case MenuView::CONNECTIVITY_MODE:
+            if (cursor_ < 4U && wifiManager_ != nullptr) {
+                if (provisioningManager_ != nullptr && provisioningManager_->isActive()) {
+                    provisioningManager_->stopProvisioning(false);
+                }
+                static const network::WiFiOperatingMode kModeMap[4] = {
+                    network::WiFiOperatingMode::WIFI_DISABLED,
+                    network::WiFiOperatingMode::ACCESS_POINT,
+                    network::WiFiOperatingMode::STATION,
+                    network::WiFiOperatingMode::AP_STATION};
+                network::NetworkCommand cmd{};
+                cmd.commandId   = nextCmdId_++;
+                cmd.type        = network::NetworkCommandType::SET_WIFI_MODE;
+                cmd.source      = network::NetworkCommandSource::SRC_GLCD_BUTTON;
+                cmd.createdAtMs = nowMs;
+                cmd.authorized  = true;
+                cmd.targetMode  = kModeMap[cursor_];
+                const network::NetworkCommandResult r = wifiManager_->executeCommand(cmd);
+                setStatusBanner(r.code == network::NetworkCommandResultCode::RES_ACCEPTED
+                                    ? network::wifiModeToStr(kModeMap[cursor_])
+                                    : r.detail,
+                                nowMs);
+                if (kModeMap[cursor_] == network::WiFiOperatingMode::ACCESS_POINT) {
+                    navigateTo(MenuView::DIRECT_AP_INFO);
+                } else {
+                    navigateTo(MenuView::CONNECTIVITY_STATUS);
+                }
+            } else {
+                navigateTo(MenuView::CONNECTIVITY_MENU);
             }
             break;
 
@@ -756,7 +792,8 @@ display::DisplayNavAction MenuManager::onButtonEvent(const hal::ButtonEvent& eve
         view_ == MenuView::SYSTEM_HEALTH || view_ == MenuView::STATISTICS ||
         view_ == MenuView::STORAGE_DIAGNOSTICS || view_ == MenuView::PREDICTIVE_OVERVIEW ||
         view_ == MenuView::PREDICTIVE_DETAILS || view_ == MenuView::CONNECTIVITY_STATUS ||
-        view_ == MenuView::PROVISIONING_ACTIVE || view_ == MenuView::TIME_SYNC_STATUS ||
+        view_ == MenuView::DIRECT_AP_INFO || view_ == MenuView::PROVISIONING_ACTIVE ||
+        view_ == MenuView::TIME_SYNC_STATUS ||
         view_ == MenuView::SECURITY_STATUS || view_ == MenuView::PHYSICAL_AUTH_PROMPT ||
         view_ == MenuView::BLUETOOTH_STATUS || view_ == MenuView::BLUETOOTH_PAIRING ||
         view_ == MenuView::MAINTENANCE_STATUS || view_ == MenuView::FIRMWARE_STATUS ||
@@ -779,7 +816,19 @@ display::DisplayNavAction MenuManager::onButtonEvent(const hal::ButtonEvent& eve
             } else if (view_ == MenuView::PREDICTIVE_OVERVIEW) {
                 navigateTo(MenuView::PREDICTIVE_DETAILS);
             } else if (view_ == MenuView::CONNECTIVITY_STATUS) {
-                navigateTo(MenuView::TIME_SYNC_STATUS);
+                navigateTo(MenuView::DIRECT_AP_INFO);
+            } else if (view_ == MenuView::DIRECT_AP_INFO) {
+                if (wifiManager_ != nullptr) {
+                    if (provisioningManager_ != nullptr && provisioningManager_->isActive()) {
+                        provisioningManager_->stopProvisioning(false);
+                    }
+                    const bool ok = wifiManager_->toggleStandaloneAp();
+                    const bool apNow =
+                        (wifiManager_->getApState() == network::ApLinkState::AP_LOCAL_ACTIVE);
+                    setStatusBanner(ok ? (apNow ? "Direct AP ON" : "Direct AP OFF") : "AP toggle err",
+                                    event.timestampMs);
+                    dirty_ = true;
+                }
             } else {
                 navigateTo(MenuView::HOME);
             }
@@ -804,6 +853,7 @@ display::DisplayNavAction MenuManager::onButtonEvent(const hal::ButtonEvent& eve
         view_ == MenuView::RECOVERY_MODE) {
                 navigateTo(MenuView::SAFETY_MENU);
             } else if (view_ == MenuView::CONNECTIVITY_STATUS ||
+                       view_ == MenuView::DIRECT_AP_INFO ||
                        view_ == MenuView::PROVISIONING_ACTIVE ||
                        view_ == MenuView::TIME_SYNC_STATUS) {
                 navigateTo(MenuView::CONNECTIVITY_MENU);
@@ -845,7 +895,8 @@ display::DisplayNavAction MenuManager::onButtonEvent(const hal::ButtonEvent& eve
             navigateTo(MenuView::ACTIVE_FAULTS);
         } else if (view_ == MenuView::ACTIVE_FAULTS || view_ == MenuView::RECENT_EVENTS) {
             navigateTo(MenuView::SAFETY_MENU);
-        } else if (view_ == MenuView::BLUETOOTH_MENU) {
+        } else if (view_ == MenuView::BLUETOOTH_MENU ||
+                   view_ == MenuView::CONNECTIVITY_MODE) {
             navigateTo(MenuView::CONNECTIVITY_MENU);
         } else {
             navigateTo(MenuView::MAIN_MENU);
@@ -1401,11 +1452,34 @@ void MenuManager::render(display::IGraphicalDisplay& display, hal::TimeMs nowMs)
             break;
         case MenuView::CONNECTIVITY_MENU:
             if (bleManager_ != nullptr) {
-                renderListMenu(display, "Connectivity", kConnectivityMenuWithBle, 9U);
+                renderListMenu(display, "Connectivity", kConnectivityMenuWithBle, 10U);
             } else {
-                renderListMenu(display, "Connectivity", kConnectivityMenuItems, 8U);
+                renderListMenu(display, "Connectivity", kConnectivityMenuItems, 9U);
             }
             break;
+        case MenuView::CONNECTIVITY_MODE: {
+            int8_t activeIdx = -1;
+            if (wifiManager_ != nullptr) {
+                switch (wifiManager_->getConfig().operatingMode) {
+                    case network::WiFiOperatingMode::WIFI_DISABLED:
+                        activeIdx = 0;
+                        break;
+                    case network::WiFiOperatingMode::ACCESS_POINT:
+                        activeIdx = 1;
+                        break;
+                    case network::WiFiOperatingMode::STATION:
+                        activeIdx = 2;
+                        break;
+                    case network::WiFiOperatingMode::AP_STATION:
+                        activeIdx = 3;
+                        break;
+                    default:
+                        break;
+                }
+            }
+            renderListMenu(display, "Wi-Fi Mode", kWifiModeItems, 5U, activeIdx);
+            break;
+        }
         case MenuView::BLUETOOTH_MENU:
             renderListMenu(display, "Bluetooth", kBluetoothMenuItems, 7U);
             break;
@@ -1548,6 +1622,9 @@ void MenuManager::render(display::IGraphicalDisplay& display, hal::TimeMs nowMs)
         case MenuView::CONNECTIVITY_STATUS:
             renderConnectivityStatus(display);
             break;
+        case MenuView::DIRECT_AP_INFO:
+            renderDirectApInfo(display);
+            break;
         case MenuView::PROVISIONING_ACTIVE:
             renderProvisioningActive(display);
             break;
@@ -1578,19 +1655,90 @@ void MenuManager::renderConnectivityStatus(display::IGraphicalDisplay& display) 
              network::wifiModeToStr(t.configuredMode));
     display.drawText(2, 21, line);
 
-    snprintf(line, sizeof(line), "Net:%s",
-             t.connectedSsid[0] != '\0' ? t.connectedSsid : "No network");
-    display.drawText(2, 31, line);
+    if (t.networkState == network::NetworkState::NET_DISABLED) {
+        display.drawText(2, 31, "Radio: OFF (Offline)");
+        display.drawText(2, 41, "Core1 Safety: ACTIVE");
+        display.drawText(2, 51, "Web/mDNS: STOPPED");
+        display.drawText(2, 62, "SW1:APInfo SW2L:Back");
+        return;
+    }
 
-    snprintf(line, sizeof(line), "IP:%s", t.localIp);
-    display.drawText(2, 41, line);
+    if (t.apState == network::ApLinkState::AP_LOCAL_ACTIVE &&
+        t.staState != network::StaLinkState::STA_CONNECTED) {
+        snprintf(line, sizeof(line), "AP:%s", t.apSsid);
+        display.drawText(2, 31, line);
+        snprintf(line, sizeof(line), "IP:%s HTTPS", t.apIp);
+        display.drawText(2, 41, line);
+        snprintf(line, sizeof(line), "Cli:%u/%u %s", static_cast<unsigned>(t.apClientCount),
+                 static_cast<unsigned>(app_config::WIFI_AP_MAX_CLIENTS),
+                 t.mdnsActive ? "mDNS" : "AP");
+        display.drawText(2, 51, line);
+    } else if (t.apState == network::ApLinkState::AP_LOCAL_ACTIVE &&
+               t.staState == network::StaLinkState::STA_CONNECTED) {
+        snprintf(line, sizeof(line), "STA:%s", t.connectedSsid);
+        display.drawText(2, 31, line);
+        snprintf(line, sizeof(line), "IP:%s", t.localIp);
+        display.drawText(2, 41, line);
+        snprintf(line, sizeof(line), "AP:%s C:%u", t.apIp, static_cast<unsigned>(t.apClientCount));
+        display.drawText(2, 51, line);
+    } else {
+        snprintf(line, sizeof(line), "Net:%s",
+                 t.connectedSsid[0] != '\0' ? t.connectedSsid : "No network");
+        display.drawText(2, 31, line);
 
-    snprintf(line, sizeof(line), "RSSI:%ddBm %s", static_cast<int>(t.rssiDbm),
-             t.mdnsActive ? "mDNS" : "NoMDNS");
-    display.drawText(2, 51, line);
+        snprintf(line, sizeof(line), "IP:%s", t.localIp);
+        display.drawText(2, 41, line);
+
+        snprintf(line, sizeof(line), "RSSI:%ddBm %s", static_cast<int>(t.rssiDbm),
+                 t.mdnsActive ? "mDNS" : "NoMDNS");
+        display.drawText(2, 51, line);
+    }
 
     snprintf(line, sizeof(line), "%s.local", t.hostname);
     display.drawText(2, 62, line);
+}
+
+void MenuManager::renderDirectApInfo(display::IGraphicalDisplay& display) {
+    display.setDrawColor(display::DisplayColor::ON);
+    display.setFont(display::DisplayFont::MEDIUM);
+    display.drawText(2, 9, "Direct Wi-Fi AP");
+    display.drawLine(0, 11, 127, 11);
+
+    display.setFont(display::DisplayFont::SMALL);
+    if (wifiManager_ == nullptr) {
+        display.drawText(2, 26, "Wi-Fi unattached");
+        display.drawText(2, 62, "SW2L:Back");
+        return;
+    }
+
+    const network::NetworkTelemetrySnapshot t = wifiManager_->getTelemetrySnapshot();
+    const bool apOn = (t.apState == network::ApLinkState::AP_LOCAL_ACTIVE);
+    char line[28];
+
+    snprintf(line, sizeof(line), "SSID:%s", t.apSsid);
+    display.drawText(2, 21, line);
+
+    char pass[16] = {0};
+    if (wifiManager_->getDeviceApPasswordForGlcd(pass, sizeof(pass))) {
+        snprintf(line, sizeof(line), "Key:%s", pass);
+        volatile char* p = pass;
+        for (size_t i = 0U; i < sizeof(pass); ++i) {
+            p[i] = 0;
+        }
+    } else {
+        snprintf(line, sizeof(line), "Key:Unavailable");
+    }
+    display.drawText(2, 31, line);
+
+    snprintf(line, sizeof(line), "IP:%s (HTTPS)", t.apIp);
+    display.drawText(2, 41, line);
+
+    snprintf(line, sizeof(line), "St:%s Cli:%u/%u", apOn ? "ON" : "OFF",
+             static_cast<unsigned>(t.apClientCount),
+             static_cast<unsigned>(app_config::WIFI_AP_MAX_CLIENTS));
+    display.drawText(2, 51, line);
+
+    display.drawText(2, 62, "SW1:Toggle SW2L:Back");
 }
 
 void MenuManager::renderProvisioningActive(display::IGraphicalDisplay& display) {

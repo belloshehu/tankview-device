@@ -11,7 +11,9 @@
 #include "ApiResponse.h"
 #include "ApplicationCoordinator.h"
 #include "CommandGateway.h"
+#include "CryptoRng.h"
 #include "HistoricalPayloads.h"
+#include "NetworkConfigStore.h"
 #include "PredictionEngine.h"
 #include "ResourceManager.h"
 #include "SafetyManager.h"
@@ -499,15 +501,33 @@ void ApiRouter::handleGetNetworkStatus(const ApiRequest& req, ApiResponse& resp)
         const network::NetworkTelemetrySnapshot nt = deps_.wifiManager->getTelemetrySnapshot();
         w.keyString("operatingMode", network::wifiModeToStr(nt.configuredMode));
         w.keyString("networkState", network::networkStateToStr(nt.networkState));
+        w.keyString("apState", network::apStateToStr(nt.apState));
+        w.keyString("apPolicy", network::apPolicyToStr(nt.apPolicy));
         w.keyString("availability", network::availabilityToStr(nt.availability));
         w.keyString("connectedSsid", nt.connectedSsid);
+        w.keyString("apSsid", nt.apSsid);
         w.keyString("staIp", nt.localIp);
         w.keyString("apIp", nt.apIp);
+        w.keyUInt("apClientCount", nt.apClientCount);
         w.keyString("hostname", nt.hostname);
         w.keyInt("rssiDbm", nt.rssiDbm);
         w.keyUInt("connectionDurationSec", nt.connectionDurationSec);
         w.keyUInt("reconnectionCount", nt.reconnectCount);
         w.keyBool("mdnsActive", nt.mdnsActive);
+        w.keyBool("bleSupported", ENABLE_BLE != 0);
+        char apUrl[32];
+        snprintf(apUrl, sizeof(apUrl), "https://%s", nt.apIp[0] != '\0' ? nt.apIp : "192.168.4.1");
+        w.keyString("directApUrl", apUrl);
+        w.key("supportedModes");
+        w.beginArray();
+        w.valueString("DISABLED");
+        w.valueString("AP");
+        w.valueString("STA");
+        w.valueString("AP+STA");
+#if ENABLE_BLE
+        w.valueString("BLE");
+#endif
+        w.endArray();
         w.keyString("timeValidity", ApiResponseHelper::timeValidityToApiStr(nt.timeValidity));
     }
     w.endObject();
@@ -520,15 +540,32 @@ void ApiRouter::handleGetNetworkConfig(const ApiRequest& req, ApiResponse& resp)
     w.beginObject();
     if (deps_.wifiManager != nullptr) {
         const network::NetworkConfiguration& nc = deps_.wifiManager->getConfig();
+        const network::NetworkTelemetrySnapshot nt = deps_.wifiManager->getTelemetrySnapshot();
         w.keyString("operatingMode", network::wifiModeToStr(nc.operatingMode));
+        w.keyString("apPolicy", network::apPolicyToStr(nc.apPolicy));
+        w.keyString("apSsid", nt.apSsid);
+        w.keyString("apIp", nt.apIp);
+        w.keyString("apState", network::apStateToStr(nt.apState));
+        w.keyUInt("apClientCount", nt.apClientCount);
         w.keyBool("hasStaCredentials", nc.hasStaCredentials);
         w.keyString("configuredSsid", nc.hasStaCredentials ? nc.staSsid : "");
         // NEVER emit staPassword or AP secret!
         w.keyString("hostname", nc.hostname);
         w.keyBool("autoReconnectEnabled", nc.autoReconnectEnabled);
-        w.keyBool("mdnsActive", deps_.wifiManager->getTelemetrySnapshot().mdnsActive);
+        w.keyBool("mdnsActive", nt.mdnsActive);
         w.keyBool("ntpEnabled", nc.ntpEnabled);
         w.keyInt("timezoneOffsetMinutes", nc.timezoneOffsetMinutes);
+        w.keyBool("bleSupported", ENABLE_BLE != 0);
+        w.key("supportedModes");
+        w.beginArray();
+        w.valueString("DISABLED");
+        w.valueString("AP");
+        w.valueString("STA");
+        w.valueString("AP+STA");
+#if ENABLE_BLE
+        w.valueString("BLE");
+#endif
+        w.endArray();
     }
     w.endObject();
     ApiResponseHelper::endSuccess(w, resp, 200U, req.identity.requestId, getCurrentConfigRevision());
@@ -605,6 +642,102 @@ void ApiRouter::handlePostNetworkReconnect(const ApiRequest& req, ApiResponse& r
     w.beginObject();
     w.keyString("commandId", out.commandId);
     w.keyString("status", commands::gatewayCommandStateToStr(out.state));
+    w.endObject();
+    ApiResponseHelper::endSuccess(w, resp, 202U, reqId, getCurrentConfigRevision());
+}
+
+void ApiRouter::handlePutNetworkMode(const ApiRequest& req, ApiResponse& resp,
+                                     const security::AuthContext& auth) {
+    const char* reqId = req.identity.requestId;
+    if (deps_.commandGateway == nullptr || deps_.wifiManager == nullptr) {
+        ApiResponseHelper::writeError(resp, 503U, "NETWORK_UNAVAILABLE",
+                                      "Network control unavailable", reqId);
+        return;
+    }
+    char modeStr[16] = {0};
+    if (req.body == nullptr ||
+        JsonParser::getString(req.body, req.bodyLen, "mode", modeStr, sizeof(modeStr)) !=
+            JsonParser::ParseStatus::JSON_OK) {
+        ApiResponseHelper::writeError(resp, 400U, "INVALID_REQUEST",
+                                      "Field 'mode' required (DISABLED, AP, STA, AP+STA)", reqId);
+        return;
+    }
+
+    network::WiFiOperatingMode targetMode = network::WiFiOperatingMode::STATION;
+    if (strcmp(modeStr, "DISABLED") == 0 || strcmp(modeStr, "OFF") == 0) {
+        targetMode = network::WiFiOperatingMode::WIFI_DISABLED;
+    } else if (strcmp(modeStr, "AP") == 0 || strcmp(modeStr, "ACCESS_POINT") == 0) {
+        targetMode = network::WiFiOperatingMode::ACCESS_POINT;
+    } else if (strcmp(modeStr, "STA") == 0 || strcmp(modeStr, "STATION") == 0) {
+        targetMode = network::WiFiOperatingMode::STATION;
+    } else if (strcmp(modeStr, "AP+STA") == 0 || strcmp(modeStr, "AP_STA") == 0 ||
+               strcmp(modeStr, "AP_STATION") == 0) {
+        targetMode = network::WiFiOperatingMode::AP_STATION;
+    } else {
+        ApiResponseHelper::writeError(resp, 422U, "INVALID_WIFI_MODE",
+                                      "Unsupported mode (use DISABLED, AP, STA, or AP+STA)", reqId);
+        return;
+    }
+
+    // Resource admission gate for AP+STA (never starve Core 1 or TLS on 0 B PSRAM)
+    if (targetMode == network::WiFiOperatingMode::AP_STATION && deps_.resourceManager != nullptr) {
+        const resources::ResourceTelemetrySnapshot rs = deps_.resourceManager->getSnapshot();
+        if (rs.pressureState == resources::ResourcePressureState::PRESSURE_HIGH ||
+            rs.pressureState == resources::ResourcePressureState::PRESSURE_CRITICAL ||
+            rs.freeInternalHeapBytes < app_config::WIFI_AP_STA_MIN_FREE_HEAP_BYTES ||
+            rs.activeProfile == resources::OperatingProfile::MOBILE) {
+            ApiResponseHelper::writeError(
+                resp, 503U, "RESOURCE_RESTRICTED",
+                "Insufficient free heap or BLE active for simultaneous AP+STA mode", reqId);
+            return;
+        }
+    }
+
+    commands::GatewayCommand cmd{};
+    cmd.type           = commands::GatewayCommandType::GCMD_NETWORK_SET_MODE;
+    cmd.source         = commands::GatewayCommandSource::GSRC_REST_API;
+    cmd.auth           = auth;
+    cmd.targetWifiMode = static_cast<uint8_t>(targetMode);
+
+    char ssid[33] = {0};
+    char pass[65] = {0};
+    const bool hasSsid =
+        (JsonParser::getString(req.body, req.bodyLen, "staSsid", ssid, sizeof(ssid)) ==
+         JsonParser::ParseStatus::JSON_OK);
+    const bool hasPass =
+        (JsonParser::getString(req.body, req.bodyLen, "staPassword", pass, sizeof(pass)) ==
+         JsonParser::ParseStatus::JSON_OK);
+    if (hasSsid || hasPass) {
+        if (!network::NetworkConfigStore::validateStaCredentials(ssid, pass)) {
+            auth::CryptoRng::secureZero(pass, sizeof(pass));
+            ApiResponseHelper::writeError(
+                resp, 422U, "INVALID_WIFI_CREDENTIALS",
+                "staSsid (1-32 chars) and staPassword (8-63 WPA2 chars) required", reqId);
+            return;
+        }
+        strncpy(cmd.staSsid, ssid, sizeof(cmd.staSsid) - 1U);
+        strncpy(cmd.staPassword, pass, sizeof(cmd.staPassword) - 1U);
+        auth::CryptoRng::secureZero(pass, sizeof(pass));
+    }
+
+    const commands::CommandSubmitOutcome out = deps_.commandGateway->submit(cmd);
+    auth::CryptoRng::secureZero(cmd.staPassword, sizeof(cmd.staPassword));
+    if (!out.accepted) {
+        ApiResponseHelper::writeError(resp, out.httpStatus, out.errorCode, out.message, reqId);
+        return;
+    }
+
+    const network::NetworkTelemetrySnapshot nt = deps_.wifiManager->getTelemetrySnapshot();
+    char apUrl[32];
+    snprintf(apUrl, sizeof(apUrl), "https://%s", nt.apIp[0] != '\0' ? nt.apIp : "192.168.4.1");
+
+    JsonWriter w(resp.bodyBuf, resp.bodyCap);
+    ApiResponseHelper::beginSuccess(w);
+    w.beginObject();
+    w.keyString("commandId", out.commandId);
+    w.keyString("status", commands::gatewayCommandStateToStr(out.state));
+    w.keyString("targetMode", network::wifiModeToStr(targetMode));
+    w.keyString("directApUrl", apUrl);
     w.endObject();
     ApiResponseHelper::endSuccess(w, resp, 202U, reqId, getCurrentConfigRevision());
 }

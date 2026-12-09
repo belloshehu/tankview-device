@@ -147,6 +147,7 @@ constexpr uint32_t    WIFI_STA_CONNECT_TIMEOUT_MS     = 20000UL; // 20 s async c
 constexpr uint32_t    WIFI_RECONNECT_BASE_SEC         = 5UL;
 constexpr uint32_t    WIFI_RECONNECT_MAX_SEC          = 300UL;   // 5 min backoff cap
 constexpr uint8_t     WIFI_MAX_CONSECUTIVE_FAILURES   = 10U;
+constexpr uint32_t    WIFI_AP_STA_MIN_FREE_HEAP_BYTES = 49152UL; // 48 KiB minimum internal heap to admit AP+STA
 constexpr uint32_t    WIFI_NTP_RETRY_INTERVAL_SEC     = 300UL;
 constexpr uint32_t    WIFI_NTP_RESYNC_INTERVAL_SEC    = 3600UL;
 constexpr uint32_t    TASK_NETWORK_STACK_BYTES        = 6144UL;
@@ -243,7 +244,11 @@ constexpr uint32_t    AUTH_AUDIT_RATE_LIMIT_MS        = 2000UL;
 constexpr uint32_t    TASK_AUTH_WORKER_STACK_BYTES    = 4096UL;
 constexpr uint8_t     TASK_AUTH_WORKER_PRIORITY       = 1U;
 constexpr size_t      AUTH_WORKER_QUEUE_DEPTH         = 4U;
-constexpr uint8_t     TLS_MAX_CONCURRENT_SOCKETS      = 1U;       // Phase 18 HW-DEF-05: 1 active TLS 1.2 session (+LRU purge) fits 0 B PSRAM
+#if defined(ENABLE_BLE) && (ENABLE_BLE == 0)
+constexpr uint8_t     TLS_MAX_CONCURRENT_SOCKETS      = 2U;       // Phase 18 prod-wifi (~103 KiB idle heap): 1 WSS + 1 parallel REST/asset TLS 1.2 socket
+#else
+constexpr uint8_t     TLS_MAX_CONCURRENT_SOCKETS      = 1U;       // Phase 18 HW-DEF-05: 1 active TLS 1.2 session (+LRU purge) when BLE is compiled in
+#endif
 
 // Phase 15: Bluetooth Low Energy (NimBLE) bounded protocol & security limits (0 B PSRAM)
 static constexpr uint8_t  BLE_PROTOCOL_VERSION           = 1U;
