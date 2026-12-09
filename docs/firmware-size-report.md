@@ -40,5 +40,21 @@
 | Remaining in `192 KiB` `webui` | `87,201 B` (`85.16 KiB`) | **`103,410 B` (`100.99 KiB`)** | **`+16.21 KiB` headroom** |
 
 ## 4. Dual-Slot OTA Feasibility Verdict
-- **`esp32dev_prod_wifi`**: **STRONG PASS** — `78.42%` of `1,664 KiB` `app0` (**`359.06 KiB` free**) leaves ample headroom for dual-slot signed OTA (`app0`/`app1`) AND future Phase 19 Firebase REST client integration without altering `partitions/tankview_4mb.csv`.
-- **`esp32dev_prod_connected`**: **PASS (Tight for Phase 19)** — `94.07%` of `1,664 KiB` `app0` (**`98.70 KiB` free**) fits dual-slot signed OTA cleanly under the `95%` guardrail, though concurrent BLE + future Firebase remains constrained by the `4 MiB` flash ceiling.
+- **`esp32dev_prod_wifi`**: **STRONG PASS** — `78.68%` of `1,664 KiB` `app0` (**`354.76 KiB` free**) leaves ample headroom for dual-slot signed OTA (`app0`/`app1`) AND future Phase 19 Firebase REST client integration without altering `partitions/tankview_4mb.csv`.
+- **`esp32dev_prod_connected`**: **PASS (Tight for Phase 19)** — `94.34%` of `1,664 KiB` `app0` (**`94.25 KiB` free**) fits dual-slot signed OTA cleanly under the `95%` guardrail, though concurrent BLE + future Firebase remains constrained by the `4 MiB` flash ceiling.
+
+---
+
+## 5. Phase 18.1 Domestic UX & Single-Admin Delta (`[COMPILE-TIME MEASURED]`, 2026-12-09)
+
+Compiling out multi-user CRUD handlers (`ENABLE_MULTI_USER_MANAGEMENT=0`, `AUTH_MAX_USERS=1`), trimming non-essential WS topics, and replacing heavy Overview Chart.js imports with pure SVG domestic cards **offset** all new Phase 18.1 additions (`DomesticFaultTranslator`, `GET /api/v1/public/home`, `GET/PUT /api/v1/display/config`, temporary factory PBKDF2 login & mandatory password-change gate, domestic GLCD display settings):
+
+| Profile / Asset | Before Phase 18.1 (`f1ff9b6`) | After Phase 18.1 | Delta | `%` of Limit |
+|---|---:|---:|---:|---:|
+| `esp32dev_prod_wifi` Flash | `1,342,416 B` | **`1,340,665 B`** | **`-1,751 B`** | `78.68%` of `1,664 KiB` `app0` (`354.76 KiB` free) |
+| `esp32dev_prod_wifi` Static DRAM | `96,500 B` | **`96,748 B`** | `+248 B` | `29.53%` of `320 KiB` |
+| `esp32dev_prod_connected` Flash | `1,608,832 B` | **`1,607,421 B`** | **`-1,411 B`** | `94.34%` of `1,664 KiB` `app0` (`94.25 KiB` free) |
+| `esp32dev_prod_connected` Static DRAM | `111,608 B` | **`111,464 B`** | **`-144 B`** | `34.02%` of `320 KiB` |
+| `esp32dev` (Dev) Flash | `1,628,656 B` | `1,637,949 B` | `+9,293 B` | `96.13%` of `1,664 KiB` `app0` |
+| `esp32dev` (Dev) Static DRAM | `123,920 B` | `123,944 B` | `+24 B` | `37.82%` of `320 KiB` |
+| `webui` Staged (`data/www/`, `PROD_LITE`) | `94,109 B` (`91.90 KiB`) | **`96,576 B` (`94.31 KiB`)** | `+2.41 KiB` (adds 6-step Setup Wizard + Display & Security pages while removing Chart.js from Home) | `49.1%` of `192 KiB` `webui` (`97.69 KiB` free) |

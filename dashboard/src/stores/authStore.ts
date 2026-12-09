@@ -31,6 +31,10 @@ export const isAuthenticated = computed<boolean>(
   () => authState.value === 'AUTHENTICATED' && currentUser.value !== null,
 );
 
+export const mustChangePassword = computed<boolean>(
+  () => Boolean(isAuthenticated.value && currentUser.value?.mustChangePassword),
+);
+
 export const currentRole = computed<UserRole | null>(() => currentUser.value?.role ?? null);
 
 export function hasPermission(perm: Permission): boolean {

@@ -34,6 +34,7 @@ struct SessionRecord {
     uint32_t          userId;
     UserRole          role;
     uint32_t          credentialRevision;
+    bool              mustChangePassword;
     SessionAuthMethod method;
     hal::TimeMs       createdAtMs;
     hal::TimeMs       lastActivityMs;
@@ -75,6 +76,10 @@ public:
 
     SessionCreateResult createSession(const UserRecord& user, SessionAuthMethod method,
                                       const char* clientIp, const char* oldSessionIdToRotate = nullptr);
+
+    // Phase 18.1: Restricted temporary-credential session before initial admin password change
+    SessionCreateResult createFactorySetupSession(SessionAuthMethod method, const char* clientIp,
+                                                  const char* oldSessionIdToRotate = nullptr);
 
     SessionValidationResult validateToken(const char* rawTokenHex, SessionAuthMethod expectedMethod,
                                           bool extendIdle = true);

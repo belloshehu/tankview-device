@@ -283,6 +283,23 @@ void WebSocketManager::handleIncomingText(int clientFd, const char* payload, siz
                 continue;
             }
             if (isSub) {
+#if TANKVIEW_PROD_BUILD
+                // Phase 18.1: Trim non-essential high-churn WebSocket topics in domestic prod
+                const bool prodAllowedTopic =
+                    (t == WsTopic::TOPIC_DEVICE_STATUS ||
+                     t == WsTopic::TOPIC_SENSOR_MEASUREMENT ||
+                     t == WsTopic::TOPIC_SENSOR_HEALTH ||
+                     t == WsTopic::TOPIC_PUMP_STATUS ||
+                     t == WsTopic::TOPIC_SAFETY_STATUS ||
+                     t == WsTopic::TOPIC_FAULT_ACTIVE ||
+                     t == WsTopic::TOPIC_COMMAND_RESULT ||
+                     t == WsTopic::TOPIC_PREDICTION_ESTIMATE);
+                if (!prodAllowedTopic) {
+                    sendEnvelopeToClient(*c, "error", wsTopicToStr(t),
+                                         "{\"code\":\"TOPIC_DISABLED_IN_PROD\"}", snap);
+                    continue;
+                }
+#endif
                 bool allowed = false;
                 if (!c->auth.authenticated) {
                     allowed = auth::AuthorizationManager::isPublicWsTopic(t);

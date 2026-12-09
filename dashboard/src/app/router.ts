@@ -1,14 +1,21 @@
 import { signal } from '@preact/signals';
 import type { Permission } from '../types/auth';
-import { authState, hasAnyPermission, isAuthenticated } from '../stores/authStore';
+import {
+  authState,
+  hasAnyPermission,
+  isAuthenticated,
+  mustChangePassword,
+} from '../stores/authStore';
 
 export type RouteId =
   | 'login'
+  | 'change-password'
   | 'setup'
   | 'recovery'
   | 'overview'
   | 'monitoring'
   | 'pump'
+  | 'wizard'
   | 'analytics'
   | 'predictions'
   | 'maintenance'
@@ -20,6 +27,9 @@ export type RouteId =
   | 'settings-pump'
   | 'settings-energy'
   | 'settings-connectivity'
+  | 'settings-display'
+  | 'settings-security'
+  | 'settings-advanced'
   | 'settings-users'
   | 'settings-storage'
   | 'settings-firmware'
@@ -38,35 +48,27 @@ export interface RouteDefinition {
   anyPermission?: readonly Permission[];
 }
 
+// Phase 18.1: 3-tab domestic architecture — Home (public), Control (admin), Settings (admin)
 export const ROUTES: readonly RouteDefinition[] = [
-  { id: 'login', path: '/login', title: 'Sign In', publicOnly: true },
+  { id: 'login', path: '/login', title: 'Administrator Unlock', publicOnly: true },
+  { id: 'change-password', path: '/change-password', title: 'Change Administrator Password', requiresAuth: true },
   { id: 'setup', path: '/setup', title: 'Initial Administrator Setup', publicOnly: true },
   { id: 'recovery', path: '/recovery', title: 'Offline Password Recovery', publicOnly: true },
-  { id: 'overview', path: '/overview', title: 'Overview', publicAccess: true, anyPermission: ['DEVICE_READ'] },
-  { id: 'monitoring', path: '/monitoring', title: 'Live Monitoring', publicAccess: true, anyPermission: ['SENSOR_READ'] },
-  { id: 'pump', path: '/pump', title: 'Pump Status', publicAccess: true, anyPermission: ['PUMP_READ'] },
+  { id: 'overview', path: '/overview', title: 'Home', publicAccess: true, anyPermission: ['DEVICE_READ'] },
   {
-    id: 'analytics',
-    path: '/analytics',
-    title: 'Analytics & History',
-    publicAccess: true,
-    anyPermission: ['HISTORY_READ', 'STATISTICS_READ'],
+    id: 'pump',
+    path: '/pump',
+    title: 'Control',
+    requiresAuth: true,
+    anyPermission: ['PUMP_START', 'PUMP_STOP', 'PUMP_MODE_CHANGE', 'PUMP_READ'],
   },
   {
-    id: 'predictions',
-    path: '/predictions',
-    title: 'Predictive Intelligence',
-    publicAccess: true,
-    anyPermission: ['PREDICTION_READ'],
+    id: 'wizard',
+    path: '/wizard',
+    title: 'Guided Initial Setup',
+    requiresAuth: true,
+    anyPermission: ['SENSOR_CONFIGURE', 'PUMP_CONFIGURE'],
   },
-  {
-    id: 'maintenance',
-    path: '/maintenance',
-    title: 'Predictive Maintenance',
-    publicAccess: true,
-    anyPermission: ['PREDICTION_READ'],
-  },
-  { id: 'safety', path: '/safety', title: 'Safety & Faults', publicAccess: true, anyPermission: ['SAFETY_READ'] },
   {
     id: 'settings',
     path: '/settings',
@@ -77,9 +79,51 @@ export const ROUTES: readonly RouteDefinition[] = [
   {
     id: 'settings-sensors',
     path: '/settings/sensors',
-    title: 'Sensor Configuration',
+    title: 'Water Level Sensor',
     requiresAuth: true,
     anyPermission: ['SENSOR_CONFIGURE'],
+  },
+  {
+    id: 'settings-tank',
+    path: '/settings/tank',
+    title: 'Tank Settings',
+    requiresAuth: true,
+    anyPermission: ['SENSOR_CONFIGURE', 'PUMP_CONFIGURE'],
+  },
+  {
+    id: 'settings-pump',
+    path: '/settings/pump',
+    title: 'Pumping Settings',
+    requiresAuth: true,
+    anyPermission: ['PUMP_CONFIGURE'],
+  },
+  {
+    id: 'settings-connectivity',
+    path: '/settings/connectivity',
+    title: 'Connectivity',
+    requiresAuth: true,
+    anyPermission: ['NETWORK_CONFIGURE', 'NETWORK_READ'],
+  },
+  {
+    id: 'settings-display',
+    path: '/settings/display',
+    title: 'Display Settings',
+    requiresAuth: true,
+    anyPermission: ['PUMP_CONFIGURE', 'SENSOR_CONFIGURE'],
+  },
+  {
+    id: 'settings-security',
+    path: '/settings/security',
+    title: 'Security',
+    requiresAuth: true,
+    anyPermission: ['DEVICE_READ'],
+  },
+  {
+    id: 'settings-advanced',
+    path: '/settings/advanced',
+    title: 'Advanced Settings',
+    requiresAuth: true,
+    anyPermission: ['SENSOR_CALIBRATE', 'SYSTEM_DIAGNOSTICS', 'SECURITY_CONFIGURE', 'FIRMWARE_UPDATE'],
   },
   {
     id: 'settings-calibration',
@@ -89,32 +133,11 @@ export const ROUTES: readonly RouteDefinition[] = [
     anyPermission: ['SENSOR_CALIBRATE'],
   },
   {
-    id: 'settings-tank',
-    path: '/settings/tank',
-    title: 'Tank Geometry',
-    requiresAuth: true,
-    anyPermission: ['SENSOR_CONFIGURE', 'PUMP_CONFIGURE'],
-  },
-  {
-    id: 'settings-pump',
-    path: '/settings/pump',
-    title: 'Pump & Safety Settings',
-    requiresAuth: true,
-    anyPermission: ['PUMP_CONFIGURE'],
-  },
-  {
     id: 'settings-energy',
     path: '/settings/energy',
-    title: 'Energy & Tariff Settings',
+    title: 'Energy & Tariff',
     requiresAuth: true,
     anyPermission: ['PUMP_CONFIGURE', 'STATISTICS_READ'],
-  },
-  {
-    id: 'settings-connectivity',
-    path: '/settings/connectivity',
-    title: 'Connectivity & Wi-Fi',
-    requiresAuth: true,
-    anyPermission: ['NETWORK_CONFIGURE', 'NETWORK_READ'],
   },
   {
     id: 'settings-users',
@@ -126,23 +149,52 @@ export const ROUTES: readonly RouteDefinition[] = [
   {
     id: 'settings-storage',
     path: '/settings/storage',
-    title: 'Storage & Config Backup',
+    title: 'Storage & Backup',
     requiresAuth: true,
     anyPermission: ['SYSTEM_DIAGNOSTICS', 'SECURITY_CONFIGURE'],
   },
   {
     id: 'settings-firmware',
     path: '/settings/firmware',
-    title: 'Firmware & Security',
+    title: 'Firmware & Factory Reset',
     requiresAuth: true,
     anyPermission: ['SECURITY_CONFIGURE', 'FIRMWARE_UPDATE', 'SYSTEM_DIAGNOSTICS'],
   },
   {
     id: 'diagnostics',
     path: '/diagnostics',
-    title: 'System Diagnostics',
+    title: 'Detailed Diagnostics',
     requiresAuth: true,
     anyPermission: ['SYSTEM_DIAGNOSTICS'],
+  },
+  {
+    id: 'safety',
+    path: '/safety',
+    title: 'Fault History & Safety',
+    requiresAuth: true,
+    anyPermission: ['SAFETY_READ'],
+  },
+  { id: 'monitoring', path: '/monitoring', title: 'Live Monitoring', publicAccess: true, anyPermission: ['SENSOR_READ'] },
+  {
+    id: 'analytics',
+    path: '/analytics',
+    title: 'Analytics & History',
+    requiresAuth: true,
+    anyPermission: ['HISTORY_READ', 'STATISTICS_READ'],
+  },
+  {
+    id: 'predictions',
+    path: '/predictions',
+    title: 'Predictive Diagnostics',
+    requiresAuth: true,
+    anyPermission: ['PREDICTION_READ'],
+  },
+  {
+    id: 'maintenance',
+    path: '/maintenance',
+    title: 'Maintenance',
+    requiresAuth: true,
+    anyPermission: ['PREDICTION_READ'],
   },
   { id: 'preferences', path: '/preferences', title: 'Preferences', publicAccess: true },
   { id: 'access-denied', path: '/access-denied', title: 'Access Denied', requiresAuth: true },
@@ -150,13 +202,16 @@ export const ROUTES: readonly RouteDefinition[] = [
 
 export function normalizeHashPath(hash: string): string {
   const cleaned = hash.replace(/^#/, '').split('?')[0] ?? '';
-  if (!cleaned || cleaned === '/') return '/overview';
+  if (!cleaned || cleaned === '/' || cleaned === '/home') return '/overview';
+  if (cleaned === '/control') return '/pump';
   return cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
 }
 
 export const currentPath = signal<string>(
   typeof window !== 'undefined' ? normalizeHashPath(window.location.hash) : '/overview',
 );
+
+export const postLoginRedirectPath = signal<string>('/pump');
 
 let routerInitialized = false;
 
@@ -188,6 +243,7 @@ export interface ResolvedRoute {
 export function resolveActiveRoute(requestedPath: string): ResolvedRoute {
   const state = authState.value;
   const signedIn = isAuthenticated.value;
+  const mustChange = mustChangePassword.value;
 
   if (state === 'CONNECTION_UNAVAILABLE') {
     return {
@@ -198,13 +254,23 @@ export function resolveActiveRoute(requestedPath: string): ResolvedRoute {
     };
   }
 
-  // Auth pages: accessible when signed out; redirect to /overview when already signed in
+  // Mandatory password change enforcement: temporary factory credential cannot open Control/Settings
+  if (signedIn && mustChange && requestedPath !== '/overview') {
+    return {
+      routeId: 'change-password',
+      path: '/change-password',
+      title: 'Set Administrator Password',
+      isAuthLayout: true,
+    };
+  }
+
+  // Auth pages
   if (requestedPath === '/login' || requestedPath === '/setup' || requestedPath === '/recovery') {
     if (signedIn) {
       return {
         routeId: 'overview',
         path: '/overview',
-        title: 'Overview',
+        title: 'Home',
         isAuthLayout: false,
       };
     }
@@ -227,7 +293,7 @@ export function resolveActiveRoute(requestedPath: string): ResolvedRoute {
     return {
       routeId: 'login',
       path: '/login',
-      title: 'Sign In',
+      title: 'Administrator Unlock',
       isAuthLayout: true,
     };
   }
@@ -242,7 +308,7 @@ export function resolveActiveRoute(requestedPath: string): ResolvedRoute {
     };
   }
 
-  // Public read-only monitoring routes are accessible without signing in
+  // Public Home opens immediately without any login screen
   if (matched.publicAccess) {
     if (signedIn && matched.anyPermission && !hasAnyPermission(matched.anyPermission)) {
       return {
@@ -260,8 +326,9 @@ export function resolveActiveRoute(requestedPath: string): ResolvedRoute {
     };
   }
 
-  // Protected / admin routes require an authenticated session
+  // Control & Settings require Administrator authentication
   if (!signedIn) {
+    postLoginRedirectPath.value = matched.path;
     if (state === 'SETUP_REQUIRED') {
       return {
         routeId: 'setup',
@@ -273,7 +340,7 @@ export function resolveActiveRoute(requestedPath: string): ResolvedRoute {
     return {
       routeId: 'login',
       path: '/login',
-      title: 'Sign In',
+      title: 'Administrator Unlock',
       isAuthLayout: true,
     };
   }

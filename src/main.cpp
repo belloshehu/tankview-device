@@ -283,7 +283,7 @@ ApiRouter gApiRouter(ApiServiceDeps{
 #else
     nullptr,
 #endif
-    &gFirmwareUpdateManager, &gFactoryResetManager});
+    &gFirmwareUpdateManager, &gFactoryResetManager, &gDisplayManager});
 WebSocketManager gWsManager(gClock, gSecurityMiddleware, gRateLimiter);
 Esp32HttpServerTransport gHttpTransport;
 WebServerManager gWebServerManager(gHttpTransport, gApiRouter,
@@ -1637,7 +1637,14 @@ void setup() {
 #endif
   gMenuManager.attachFirmwareAndResetServices(&gFirmwareUpdateManager,
                                               &gFactoryResetManager);
+  gMenuManager.attachDisplayManager(&gDisplayManager);
   gDisplayManager.setRefreshIntervalMs(app_config::DISPLAY_REFRESH_INTERVAL_MS);
+  gDisplayManager.setContrast(
+      gStorageManager.getDeviceConfig().displayContrast != 0U
+          ? gStorageManager.getDeviceConfig().displayContrast
+          : board_config::LCD_CONTRAST_DEFAULT);
+  gDisplayManager.setSleepTimeoutSec(
+      gStorageManager.getDeviceConfig().displaySleepTimeoutSec);
   gDisplayManager.registerScreen(&gMenuManager);
 
   // 10. Initialize Phase 9/10 webui LittleFS (never auto-format!),

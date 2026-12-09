@@ -22,6 +22,7 @@ import type {
   ConsumptionObservationHistoryItem,
   DiagnosticCapabilitiesData,
   DiagnosticFindingData,
+  DisplayConfigData,
   EnergyConfigData,
   FaultHistoryItem,
   MaintenanceCategory,
@@ -31,6 +32,7 @@ import type {
   OperatingProfile,
   PredictionDiagnosticsData,
   PredictionModelsData,
+  PublicHomeData,
   PumpSessionHistoryItem,
   ScannedWifiNetwork,
   SecurityAuditItem,
@@ -135,6 +137,7 @@ interface MockSession {
   csrfToken: string;
   user: MockUser;
   credentialRevision: number;
+  mustChangePassword?: boolean;
 }
 
 export interface MockHttpResult {
@@ -162,6 +165,9 @@ class TankViewMockBackend {
   private failedLogins = 0;
   private rateLimitUntilMs = 0;
   private session: MockSession | null = null;
+  private displayContrast = 200;
+  private displayTimeoutSec = 0;
+  private factoryDefaultPasswordActive = false;
   private commands = new Map<string, CommandStatusData>();
   private wsListeners = new Set<WsListener>();
   private tickTimer: ReturnType<typeof setInterval> | null = null;
@@ -346,6 +352,117 @@ class TankViewMockBackend {
       this.physicalAuthActive = true;
       this.physicalAuthRemainingSec = 180;
     }
+  }
+
+  setFactoryDefaultPasswordActive(active: boolean): void {
+    this.factoryDefaultPasswordActive = active;
+    if (active) {
+      this.session = null;
+    }
+  }
+
+  private buildPublicHomeData(): PublicHomeData {
+    const s = this.snapshot.sensor;
+    const p = this.snapshot.pump;
+    const sf = this.snapshot.safety;
+    const pred = this.snapshot.prediction;
+    const isFloat = s.primarySensor === 'FLOAT_SWITCH';
+    const isLocked = Boolean(sf.lockoutActive || sf.safetyState === 'LOCKOUT' || sf.safetyState === 'SHUTDOWN_REQUIRED');
+    const warnings = this.snapshot.faults
+      .filter((f) => f.active)
+      .slice(0, 4)
+      .map((f) => ({
+        title: f.code === 'MAX_RUNTIME_EXCEEDED' ? 'Pump ran too long' : f.code === 'SENSOR_UNAVAILABLE' ? 'Sensor disconnected' : 'Attention required',
+        message: f.code ? `Check system (${f.code.replace(/_/g, ' ').toLowerCase()}).` : 'Check controller status.',
+        action: f.correctiveAction || 'Inspect tank and sensor.',
+        isProtectionStop: Boolean(f.latched || f.severity === 'CRITICAL'),
+      }));
+    const category = isLocked
+      ? 'PUMP_STOPPED_PROTECTION'
+      : warnings.length > 0 || s.sensorHealth !== 'HEALTHY'
+        ? 'ATTENTION_REQUIRED'
+        : 'NORMAL';
+    const label =
+      category === 'PUMP_STOPPED_PROTECTION'
+        ? 'Pump stopped for protection'
+        : category === 'ATTENTION_REQUIRED'
+          ? 'Attention required'
+          : 'Normal';
+    const simpleMode =
+      p.operatingMode === 'AUTOMATIC' || p.operatingMode === 'MANUAL' ? p.operatingMode : 'OFF';
+    const simplePumpState = isLocked
+      ? 'STOPPED_PROTECTION'
+      : p.commandedRelayState === 'ON'
+        ? 'RUNNING'
+        : p.cooldownRemainingSec > 0
+          ? 'COOLDOWN'
+          : 'OFF';
+    const targetSec =
+      p.commandedRelayState === 'ON'
+        ? pred.estimatedTimeToFullSec
+        : pred.estimatedTimeToRefillSec;
+    const targetLabel =
+      targetSec !== null
+        ? p.commandedRelayState === 'ON'
+          ? 'Full'
+          : 'Next refill'
+        : null;
+    return {
+      branding: 'TankView',
+      deviceName: this.snapshot.deviceInfo.deviceName,
+      deviceId: this.snapshot.deviceInfo.deviceId,
+      firmwareVersion: this.snapshot.deviceInfo.firmwareVersion,
+      waterLevel: {
+        primarySensor: s.primarySensor,
+        sourceClassification: !s.measurementValid
+          ? 'UNAVAILABLE'
+          : s.sourceClassification === 'ESTIMATED'
+            ? 'ESTIMATED'
+            : 'MEASURED',
+        sensorStatus:
+          s.calibrationStatus === 'UNCALIBRATED' && !isFloat
+            ? 'CALIBRATION_NEEDED'
+            : s.measurementValid && s.sensorHealth === 'HEALTHY'
+              ? 'GOOD'
+              : s.measurementValid
+                ? 'CHECK_SENSOR'
+                : 'UNAVAILABLE',
+        measurementValid: s.measurementValid,
+        tankCapacityLiters: this.snapshot.deviceConfig.tank?.capacityLiters ?? null,
+        waterLevelPct: isFloat ? null : s.waterLevelPct,
+        waterVolumeLiters: isFloat ? null : s.waterVolumeLiters,
+        floatSwitchState: isFloat ? (s.floatSwitchState ?? 'UNKNOWN') : null,
+      },
+      pump: {
+        state: simplePumpState,
+        operatingMode: simpleMode,
+        running: p.commandedRelayState === 'ON',
+        currentSessionSec: p.currentSessionDurationSec,
+        cooldownRemainingSec: p.cooldownRemainingSec,
+        todayRuntimeSec: 1140 + p.currentSessionDurationSec,
+        todayRuntimeReliable: true,
+      },
+      estimate: {
+        source: targetSec !== null ? 'ESTIMATED' : 'UNAVAILABLE',
+        targetLabel,
+        timeToTargetSec: targetSec,
+        confidencePct: pred.confidenceScorePct,
+      },
+      health: {
+        category,
+        label,
+        headline: warnings[0]?.title ?? (category === 'NORMAL' ? 'System normal' : label),
+        recommendedAction:
+          warnings[0]?.action ??
+          (category === 'NORMAL'
+            ? 'Everything is working normally.'
+            : 'Inspect tank and sensor, then reset protection if needed.'),
+        resetRequired: isLocked,
+        warnings,
+      },
+      setupRecommended: Boolean(!s.installationVerified || this.factoryDefaultPasswordActive),
+      factoryDefaultPasswordActive: this.factoryDefaultPasswordActive,
+    };
   }
 
   setTransportMode(mode: TransportSecurityMode): void {
@@ -612,6 +729,38 @@ class TankViewMockBackend {
     if (upper === 'GET' && cleanPath === '/api/v1/status') {
       return this.ok<PublicStatusResponse>(this.snapshot.publicStatus);
     }
+    if (upper === 'GET' && cleanPath === '/api/v1/public/home') {
+      return this.ok<PublicHomeData>(this.buildPublicHomeData());
+    }
+    if (cleanPath === '/api/v1/display/config') {
+      if (!this.session) {
+        return this.err(401, 'UNAUTHORIZED', 'Administrator sign-in required.');
+      }
+      if (upper === 'PUT') {
+        const req = (body ?? {}) as { contrast?: number; sleepTimeoutSec?: number };
+        if (typeof req.contrast === 'number') {
+          if (req.contrast < 150 || req.contrast > 235) {
+            return this.err(422, 'INVALID_CONTRAST', 'Contrast must be between 150 and 235.');
+          }
+          this.displayContrast = Math.round(req.contrast);
+        }
+        if (typeof req.sleepTimeoutSec === 'number') {
+          if (![0, 30, 60, 300].includes(req.sleepTimeoutSec)) {
+            return this.err(422, 'INVALID_TIMEOUT', 'Timeout must be 0, 30, 60, or 300 seconds.');
+          }
+          this.displayTimeoutSec = req.sleepTimeoutSec;
+        }
+      }
+      const dPayload: DisplayConfigData = {
+        contrast: this.displayContrast,
+        minContrast: 150,
+        maxContrast: 235,
+        defaultContrast: 200,
+        sleepTimeoutSec: this.displayTimeoutSec,
+        allowedTimeoutsSec: [0, 30, 60, 300],
+      };
+      return this.ok(dPayload);
+    }
     if (upper === 'GET' && cleanPath === '/api/v1/device') {
       return this.ok(this.snapshot.deviceInfo);
     }
@@ -621,13 +770,15 @@ class TankViewMockBackend {
     if (upper === 'GET' && cleanPath === '/api/v1/auth/status') {
       const payload: AuthStatusResponse = {
         authenticationEnforced: true,
+        singleAdminMode: this.factoryDefaultPasswordActive || this.setupCompleted,
+        factoryDefaultActive: this.factoryDefaultPasswordActive,
         initialSetupCompleted: this.setupCompleted,
         credentialStoreCorrupted: false,
         transportSecurityMode: this.transportSecurityMode,
         authenticatedEndpointsPermitted: this.isTransportPermitted(),
         nvsEncryptionActive: false,
         physicalAuthActive: this.physicalAuthActive,
-        minPasswordLength: 15,
+        minPasswordLength: this.factoryDefaultPasswordActive ? 8 : 15,
         maxPasswordLength: 64,
       };
       return this.ok(payload);
@@ -636,6 +787,8 @@ class TankViewMockBackend {
       const payload: SetupStatusResponse = {
         setupRequired: !this.setupCompleted,
         setupCompleted: this.setupCompleted,
+        singleAdminMode: this.factoryDefaultPasswordActive || this.setupCompleted,
+        factoryDefaultActive: this.factoryDefaultPasswordActive,
         recoveryRequired: false,
         physicalAuthActive: this.physicalAuthActive,
         physicalAuthRemainingSec: this.physicalAuthRemainingSec,
@@ -660,8 +813,32 @@ class TankViewMockBackend {
         });
       }
       const req = (body ?? {}) as Partial<LoginRequest>;
+      const uname = (req.username ?? '').trim() || 'admin';
+      if (this.factoryDefaultPasswordActive && uname === 'admin' && req.password === 'admin') {
+        this.failedLogins = 0;
+        const adminUser = this.users[0]!;
+        this.session = {
+          sessionId: `mock-sess-factory-${Date.now()}`,
+          csrfToken: `mock-csrf-factory-${Date.now()}`,
+          user: adminUser,
+          credentialRevision: 0,
+          mustChangePassword: true,
+        };
+        const resp: LoginResponse = {
+          userId: adminUser.userId,
+          username: 'admin',
+          role: 'ADMINISTRATOR',
+          sessionId: this.session.sessionId,
+          csrfToken: this.session.csrfToken,
+          mustChangePassword: true,
+          idleTimeoutSec: 1800,
+          absoluteTimeoutSec: 28800,
+          permissions: ROLE_PERMISSIONS.ADMINISTRATOR,
+        };
+        return this.ok(resp);
+      }
       const user = this.users.find(
-        (u) => u.username === (req.username ?? '').trim() && u.devPassphrase === (req.password ?? ''),
+        (u) => u.username === uname && u.devPassphrase === (req.password ?? ''),
       );
       if (!user) {
         this.failedLogins += 1;
@@ -693,6 +870,39 @@ class TankViewMockBackend {
         permissions: ROLE_PERMISSIONS[user.role],
       };
       return this.ok(resp);
+    }
+
+    if (upper === 'POST' && cleanPath === '/api/v1/auth/password/change') {
+      if (!this.session) {
+        return this.err(401, 'UNAUTHORIZED', 'Sign in first.');
+      }
+      const req = (body ?? {}) as { currentPassword?: string; newPassword?: string };
+      const cur = req.currentPassword ?? '';
+      const next = req.newPassword ?? '';
+      const validCur = this.session.mustChangePassword
+        ? cur === 'admin'
+        : cur === this.session.user.devPassphrase;
+      if (!validCur) {
+        return this.err(401, 'INVALID_CREDENTIALS', 'Current password is incorrect.');
+      }
+      if (next.length < 8 || next.toLowerCase().includes('admin')) {
+        return this.err(400, 'AUTH_WEAK_PASSWORD', 'Choose a password of at least 8 characters without "admin".');
+      }
+      this.session.user.devPassphrase = next;
+      this.factoryDefaultPasswordActive = false;
+      this.setupCompleted = true;
+      this.session = {
+        ...this.session,
+        sessionId: `mock-sess-pw-${Date.now()}`,
+        csrfToken: `mock-csrf-pw-${Date.now()}`,
+        mustChangePassword: false,
+      };
+      return this.ok({
+        passwordChanged: true,
+        mustChangePassword: false,
+        sessionId: this.session.sessionId,
+        csrfToken: this.session.csrfToken,
+      });
     }
 
     if (upper === 'POST' && cleanPath === '/api/v1/auth/setup') {
@@ -772,6 +982,7 @@ class TankViewMockBackend {
         sessionId: s.sessionId,
         role: s.user.role,
         authMethod: 'COOKIE',
+        mustChangePassword: Boolean(s.mustChangePassword),
         credentialRevision: s.credentialRevision,
       };
       return this.ok(payload);
@@ -785,6 +996,7 @@ class TankViewMockBackend {
         userId: u.userId,
         username: u.username,
         displayName: u.displayName,
+        mustChangePassword: Boolean(this.session!.mustChangePassword),
         role: u.role,
         status: 'ACTIVE',
         permissions: ROLE_PERMISSIONS[u.role],

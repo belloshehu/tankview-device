@@ -10,6 +10,7 @@ import type {
   DiagnosticCapabilitiesData,
   DiagnosticFindingData,
   DiagnosticStatusData,
+  DisplayConfigData,
   EnergyConfigData,
   MaintenanceCategory,
   MaintenanceRecordData,
@@ -33,6 +34,20 @@ import type { UserRole } from '../types/auth';
 
 export async function fetchDeviceConfig(): Promise<DeviceConfigResponse> {
   return apiRequest<DeviceConfigResponse>('/api/v1/config');
+}
+
+export async function fetchDisplayConfig(): Promise<DisplayConfigData> {
+  return apiRequest<DisplayConfigData>('/api/v1/display/config');
+}
+
+export async function updateDisplayConfig(payload: {
+  contrast?: number;
+  sleepTimeoutSec?: number;
+}): Promise<DisplayConfigData> {
+  return apiRequest<DisplayConfigData>('/api/v1/display/config', {
+    method: 'PUT',
+    body: payload,
+  });
 }
 
 export async function patchDeviceConfig(payload: Record<string, unknown>): Promise<CommandQueuedData> {

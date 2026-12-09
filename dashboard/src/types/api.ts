@@ -72,6 +72,7 @@ export interface DeviceCapabilitiesResponse {
     physicalPumpActivationPermitted: boolean;
     physicalPredictivePumpingEnabled: boolean;
     bleImplemented: boolean;
+    otaImplemented?: boolean;
     cloudImplemented: boolean;
   };
 }

@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include "AuthenticationManager.h"
+#include "DisplayManager.h"
+#include "DomesticFaultTranslator.h"
 #include "feature_config.h"
 #if ENABLE_BLE
 #include "BleManager.h"
@@ -20,9 +22,24 @@ namespace tankview {
 namespace ui {
 
 namespace {
+#if TANKVIEW_PROD_BUILD
+// Phase 18.1 Section 8: Simplified 5-screen domestic GLCD navigation
+const char* const kMainMenuItems[5] = {"Operation mode", "Pump control", "Settings",
+                                       "Connectivity",   "Back to Home"};
+const char* const kDomesticSettingsItems[6] = {"Water sensor", "Display", "Pump limits",
+                                               "Firmware info", "Factory reset", "Back"};
+const char* const kPumpControlItems[4] = {"Start pump", "Stop pump (SW)", "Reset protect", "Back"};
+const char* const kOperatingModeItems[4] = {"Automatic", "Manual", "Off", "Back"};
+const pump::PumpMode kOperatingModeValues[3] = {pump::PumpMode::AUTOMATIC, pump::PumpMode::MANUAL,
+                                                pump::PumpMode::OFF};
+#else
 const char* const kMainMenuItems[8] = {"Pump control", "Operating mode", "Sensor settings",
                                        "Pump settings", "Safety & Diag", "Connectivity",
                                        "Security",      "Exit"};
+const char* const kPumpControlItems[4] = {"Manual start", "Stop pump", "Reset fault", "Back"};
+const char* const kOperatingModeItems[6] = {"OFF", "AUTOMATIC", "MANUAL", "PREDICTIVE", "SERVICE",
+                                            "Back"};
+#endif
 const char* const kSecurityMenuItems[6] = {"Security status", "Auth setup",   "Pwd recovery",
                                            "Transfer owner",  "Revoke all",   "Back"};
 const char* const kSecurityMenuWithOta[9] = {"Security status", "Auth setup",     "Pwd recovery",
@@ -42,9 +59,6 @@ const char* const kWifiModeItems[5] = {"Wi-Fi OFF", "Standalone AP", "Station (S
                                        "Back"};
 const char* const kBluetoothMenuItems[7] = {"BLE status",  "Pair device", "Enable BLE",
                                             "Disable BLE", "Disconnect",  "Clear bonds", "Back"};
-const char* const kPumpControlItems[4] = {"Manual start", "Stop pump", "Reset fault", "Back"};
-const char* const kOperatingModeItems[6] = {"OFF", "AUTOMATIC", "MANUAL", "PREDICTIVE", "SERVICE",
-                                            "Back"};
 const char* const kSensorSettingsItems[6] = {"Primary sensor", "Secondary sensor", "Sensor status",
                                              "Float config", "Factory reset", "Back"};
 const char* const kSensorSelectItems[4] = {"Float switch", "Reed switch", "Pressure sensor",
@@ -98,6 +112,7 @@ MenuManager::MenuManager(const sensors::SensorManager& sensorManager,
       maintenanceEngine_(nullptr),
       firmwareUpdate_(nullptr),
       factoryReset_(nullptr),
+      displayManager_(nullptr),
       view_(MenuView::HOME),
       returnView_(MenuView::HOME),
       cursor_(0U),
@@ -164,7 +179,11 @@ void MenuManager::openConfirmation(PendingConfirmAction action, MenuView returnV
 uint8_t MenuManager::currentMenuItemCount() const {
     switch (view_) {
         case MenuView::MAIN_MENU:
+#if TANKVIEW_PROD_BUILD
+            return 5U;
+#else
             return 8U;
+#endif
         case MenuView::CONNECTIVITY_MENU:
             return (bleManager_ != nullptr) ? 10U : 9U;
         case MenuView::CONNECTIVITY_MODE:
@@ -176,9 +195,15 @@ uint8_t MenuManager::currentMenuItemCount() const {
         case MenuView::PUMP_CONTROL:
             return 4U;
         case MenuView::OPERATING_MODE:
+#if TANKVIEW_PROD_BUILD
+            return 4U;
+#else
             return 6U;
+#endif
         case MenuView::SENSOR_SETTINGS:
             return 6U;
+        case MenuView::DISPLAY_SETTINGS:
+            return 4U;
         case MenuView::PRIMARY_SENSOR_SELECT:
         case MenuView::SECONDARY_SENSOR_SELECT:
             return 4U;
@@ -342,6 +367,19 @@ void MenuManager::handleMenuSelect() {
     const hal::TimeMs nowMs = clock_.millis();
     switch (view_) {
         case MenuView::MAIN_MENU:
+#if TANKVIEW_PROD_BUILD
+            if (cursor_ == 0U) {
+                navigateTo(MenuView::OPERATING_MODE);
+            } else if (cursor_ == 1U) {
+                navigateTo(MenuView::PUMP_CONTROL);
+            } else if (cursor_ == 2U) {
+                navigateTo(MenuView::SENSOR_SETTINGS);
+            } else if (cursor_ == 3U) {
+                navigateTo(MenuView::CONNECTIVITY_MENU);
+            } else {
+                navigateTo(MenuView::HOME);
+            }
+#else
             if (cursor_ == 0U) {
                 navigateTo(MenuView::PUMP_CONTROL);
             } else if (cursor_ == 1U) {
@@ -360,6 +398,7 @@ void MenuManager::handleMenuSelect() {
             } else {
                 navigateTo(MenuView::HOME);
             }
+#endif
             break;
 
         case MenuView::SECURITY_MENU:
@@ -549,11 +588,19 @@ void MenuManager::handleMenuSelect() {
             break;
 
         case MenuView::OPERATING_MODE: {
+#if TANKVIEW_PROD_BUILD
+            if (cursor_ >= 3U) {
+                navigateTo(MenuView::MAIN_MENU);
+                break;
+            }
+            const pump::PumpMode target = kOperatingModeValues[cursor_];
+#else
             if (cursor_ >= 5U) {
                 navigateTo(MenuView::MAIN_MENU);
                 break;
             }
             const pump::PumpMode target = static_cast<pump::PumpMode>(cursor_);
+#endif
             const pump::PumpCommand cmd = pump::PumpCommand::makeSetMode(
                 nextCmdId_++, pump::PumpCommandSource::PHYSICAL_BUTTON, nowMs, target, true);
             const pump::PumpCommandResult res = pumpController_.submitCommand(cmd);
@@ -569,6 +616,22 @@ void MenuManager::handleMenuSelect() {
         }
 
         case MenuView::SENSOR_SETTINGS:
+#if TANKVIEW_PROD_BUILD
+            if (cursor_ == 0U) {
+                navigateTo(MenuView::PRIMARY_SENSOR_SELECT);
+            } else if (cursor_ == 1U) {
+                navigateTo(MenuView::DISPLAY_SETTINGS);
+            } else if (cursor_ == 2U) {
+                navigateTo(MenuView::PUMP_SETTINGS);
+            } else if (cursor_ == 3U) {
+                navigateTo(MenuView::FIRMWARE_STATUS);
+            } else if (cursor_ == 4U) {
+                openConfirmation(PendingConfirmAction::FACTORY_RESET, MenuView::SENSOR_SETTINGS,
+                                 "Factory reset?");
+            } else {
+                navigateTo(MenuView::MAIN_MENU);
+            }
+#else
             if (cursor_ == 0U) {
                 navigateTo(MenuView::PRIMARY_SENSOR_SELECT);
             } else if (cursor_ == 1U) {
@@ -583,7 +646,48 @@ void MenuManager::handleMenuSelect() {
             } else {
                 navigateTo(MenuView::MAIN_MENU);
             }
+#endif
             break;
+
+        case MenuView::DISPLAY_SETTINGS: {
+            uint8_t contrast = displayManager_ != nullptr ? displayManager_->getContrast()
+                                                          : app_config::DISPLAY_DEFAULT_CONTRAST;
+            uint16_t timeout = displayManager_ != nullptr ? displayManager_->getSleepTimeoutSec()
+                                                          : app_config::DISPLAY_DEFAULT_TIMEOUT_SEC;
+            if (cursor_ == 0U) {
+                contrast = (contrast + 5U > app_config::DISPLAY_CONTRAST_MAX)
+                               ? app_config::DISPLAY_CONTRAST_MIN
+                               : static_cast<uint8_t>(contrast + 5U);
+            } else if (cursor_ == 1U) {
+                if (timeout == 0U) {
+                    timeout = 30U;
+                } else if (timeout == 30U) {
+                    timeout = 60U;
+                } else if (timeout == 60U) {
+                    timeout = 300U;
+                } else {
+                    timeout = 0U;
+                }
+            } else if (cursor_ == 2U) {
+                contrast = app_config::DISPLAY_DEFAULT_CONTRAST;
+            } else {
+                navigateTo(MenuView::SENSOR_SETTINGS);
+                break;
+            }
+            if (displayManager_ != nullptr) {
+                (void)displayManager_->setContrast(contrast);
+                displayManager_->setSleepTimeoutSec(timeout);
+            }
+            if (storageManager_ != nullptr) {
+                storage::DeviceConfigurationRecord dc = storageManager_->getDeviceConfig();
+                dc.displayContrast                    = contrast;
+                dc.displaySleepTimeoutSec             = timeout;
+                (void)storageManager_->saveDeviceConfig(dc);
+            }
+            setStatusBanner("Display saved", nowMs);
+            dirty_ = true;
+            break;
+        }
 
         case MenuView::PRIMARY_SENSOR_SELECT:
             openConfirmation(PendingConfirmAction::SET_PRIMARY_SENSOR,
@@ -799,6 +903,27 @@ display::DisplayNavAction MenuManager::onButtonEvent(const hal::ButtonEvent& eve
         view_ == MenuView::MAINTENANCE_STATUS || view_ == MenuView::FIRMWARE_STATUS ||
         view_ == MenuView::RECOVERY_MODE) {
         if (event.id == hal::ButtonId::SW1 && event.type == hal::ButtonEventType::SHORT_CLICK) {
+#if TANKVIEW_PROD_BUILD
+            if (view_ == MenuView::HOME) {
+                navigateTo(MenuView::MAIN_MENU);
+            } else if (view_ == MenuView::CONNECTIVITY_STATUS) {
+                navigateTo(MenuView::DIRECT_AP_INFO);
+            } else if (view_ == MenuView::DIRECT_AP_INFO) {
+                if (wifiManager_ != nullptr) {
+                    if (provisioningManager_ != nullptr && provisioningManager_->isActive()) {
+                        provisioningManager_->stopProvisioning(false);
+                    }
+                    const bool ok = wifiManager_->toggleStandaloneAp();
+                    const bool apNow =
+                        (wifiManager_->getApState() == network::ApLinkState::AP_LOCAL_ACTIVE);
+                    setStatusBanner(ok ? (apNow ? "Direct AP ON" : "Direct AP OFF") : "AP toggle err",
+                                    event.timestampMs);
+                    dirty_ = true;
+                }
+            } else {
+                navigateTo(MenuView::HOME);
+            }
+#else
             if (view_ == MenuView::HOME) {
                 navigateTo(MenuView::PUMP_STATUS);
             } else if (view_ == MenuView::PUMP_STATUS) {
@@ -832,11 +957,27 @@ display::DisplayNavAction MenuManager::onButtonEvent(const hal::ButtonEvent& eve
             } else {
                 navigateTo(MenuView::HOME);
             }
+#endif
         } else if (event.id == hal::ButtonId::SW1 &&
                    event.type == hal::ButtonEventType::LONG_PRESS) {
             navigateTo(MenuView::MAIN_MENU);
         } else if (event.id == hal::ButtonId::SW2 &&
                    event.type == hal::ButtonEventType::SHORT_CLICK) {
+#if TANKVIEW_PROD_BUILD
+            if (view_ == MenuView::HOME) {
+                if (pumpController_.getTelemetrySnapshot().commandedRelayOn) {
+                    const pump::PumpCommand cmd = pump::PumpCommand::makeStop(
+                        nextCmdId_++, pump::PumpCommandSource::PHYSICAL_BUTTON, nowMs,
+                        "glcd_home_sw_stop");
+                    pumpController_.submitCommand(cmd);
+                    setStatusBanner("Pump stopped (SW)", nowMs);
+                } else {
+                    navigateTo(MenuView::PUMP_CONTROL);
+                }
+            } else {
+                navigateTo(MenuView::HOME);
+            }
+#else
             if (view_ == MenuView::HOME) {
                 navigateTo(MenuView::PUMP_STATUS);
             } else if (view_ == MenuView::PREDICTIVE_OVERVIEW) {
@@ -844,6 +985,7 @@ display::DisplayNavAction MenuManager::onButtonEvent(const hal::ButtonEvent& eve
             } else {
                 navigateTo(MenuView::HOME);
             }
+#endif
         } else if (event.id == hal::ButtonId::SW2 &&
                    event.type == hal::ButtonEventType::LONG_PRESS) {
             if (view_ == MenuView::PUMP_SAFETY || view_ == MenuView::SYSTEM_HEALTH ||
@@ -889,7 +1031,7 @@ display::DisplayNavAction MenuManager::onButtonEvent(const hal::ButtonEvent& eve
             navigateTo(MenuView::HOME);
         } else if (view_ == MenuView::PRIMARY_SENSOR_SELECT ||
                    view_ == MenuView::SECONDARY_SENSOR_SELECT ||
-                   view_ == MenuView::FLOAT_CONFIG) {
+                   view_ == MenuView::FLOAT_CONFIG || view_ == MenuView::DISPLAY_SETTINGS) {
             navigateTo(MenuView::SENSOR_SETTINGS);
         } else if (view_ == MenuView::FAULT_DETAIL) {
             navigateTo(MenuView::ACTIVE_FAULTS);
@@ -1007,6 +1149,23 @@ void MenuManager::renderHome(display::IGraphicalDisplay& display) {
     snprintf(line, sizeof(line), "PUMP:%s", pump::pumpStateToStr(t.pumpState));
     display.drawText(42, 42, line);
 
+#if TANKVIEW_PROD_BUILD
+    {
+        const fault::FaultManager* fm =
+            (safetyManager_ != nullptr) ? &safetyManager_->getFaultManager() : nullptr;
+        const bool locked = (safetyManager_ != nullptr) && safetyManager_->isLockoutActive();
+        const bool primaryOk = m.measurementValid && (m.health == sensors::SensorHealthState::HEALTHY);
+        const fault::DomesticHealthSummary hSum = fault::DomesticFaultTranslator::summarize(
+            fm, locked, locked, t.installationVerified, primaryOk);
+        snprintf(line, sizeof(line), "%.14s", hSum.headline);
+        display.drawText(42, 52, line);
+    }
+    if (statusBanner_[0] != '\0' && clock_.millis() < bannerUntilMs_) {
+        display.drawText(42, 62, statusBanner_);
+    } else {
+        display.drawText(42, 62, t.commandedRelayOn ? "SW2:SW Stop" : "SW1:Menu");
+    }
+#else
     if (safetyManager_ != nullptr) {
         const safety::SafetyTelemetrySnapshot st = safetyManager_->getTelemetrySnapshot();
         snprintf(line, sizeof(line), "S:%s F:%u", safety::safetyStateToStr(st.safetyState),
@@ -1025,6 +1184,7 @@ void MenuManager::renderHome(display::IGraphicalDisplay& display) {
     } else {
         display.drawText(42, 62, t.commandedRelayOn ? "RLY:ON" : "RLY:OFF");
     }
+#endif
 }
 
 void MenuManager::renderPumpStatus(display::IGraphicalDisplay& display) {
@@ -1448,7 +1608,11 @@ void MenuManager::render(display::IGraphicalDisplay& display, hal::TimeMs nowMs)
             renderPumpStatus(display);
             break;
         case MenuView::MAIN_MENU:
+#if TANKVIEW_PROD_BUILD
+            renderListMenu(display, "TankView Menu", kMainMenuItems, 5U);
+#else
             renderListMenu(display, "Main Menu", kMainMenuItems, 8U);
+#endif
             break;
         case MenuView::CONNECTIVITY_MENU:
             if (bleManager_ != nullptr) {
@@ -1506,12 +1670,47 @@ void MenuManager::render(display::IGraphicalDisplay& display, hal::TimeMs nowMs)
             renderListMenu(display, "Pump Control", kPumpControlItems, 4U);
             break;
         case MenuView::OPERATING_MODE:
+#if TANKVIEW_PROD_BUILD
+        {
+            int8_t activeModeIdx = 2;
+            if (pumpController_.getMode() == pump::PumpMode::AUTOMATIC) {
+                activeModeIdx = 0;
+            } else if (pumpController_.getMode() == pump::PumpMode::MANUAL) {
+                activeModeIdx = 1;
+            }
+            renderListMenu(display, "Operation Mode", kOperatingModeItems, 4U, activeModeIdx);
+            break;
+        }
+#else
             renderListMenu(display, "Operating Mode", kOperatingModeItems, 6U,
                            static_cast<int8_t>(pumpController_.getMode()));
             break;
+#endif
         case MenuView::SENSOR_SETTINGS:
+#if TANKVIEW_PROD_BUILD
+            renderListMenu(display, "Settings", kDomesticSettingsItems, 6U);
+#else
             renderListMenu(display, "Sensor Settings", kSensorSettingsItems, 6U);
+#endif
             break;
+        case MenuView::DISPLAY_SETTINGS: {
+            const uint8_t c = displayManager_ != nullptr ? displayManager_->getContrast()
+                                                         : app_config::DISPLAY_DEFAULT_CONTRAST;
+            const uint16_t ts = displayManager_ != nullptr ? displayManager_->getSleepTimeoutSec()
+                                                           : app_config::DISPLAY_DEFAULT_TIMEOUT_SEC;
+            char d0[24], d1[24];
+            snprintf(d0, sizeof(d0), "Contrast:%u", static_cast<unsigned>(c));
+            if (ts == 0U) {
+                snprintf(d1, sizeof(d1), "Timeout:Always On");
+            } else if (ts >= 60U) {
+                snprintf(d1, sizeof(d1), "Timeout:%um", static_cast<unsigned>(ts / 60U));
+            } else {
+                snprintf(d1, sizeof(d1), "Timeout:%us", static_cast<unsigned>(ts));
+            }
+            const char* items[4] = {d0, d1, "Default contrast", "Back"};
+            renderListMenu(display, "Display", items, 4U);
+            break;
+        }
         case MenuView::PRIMARY_SENSOR_SELECT: {
             int8_t active = -1;
             for (int8_t i = 0; i < 4; ++i) {

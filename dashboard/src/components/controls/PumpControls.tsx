@@ -55,16 +55,18 @@ export function OperatingModeSelector({
       }
     >
       <Select
-        label="Mode"
-        value={pump?.operatingMode ?? 'OFF'}
+        label="Operation Mode"
+        value={
+          pump?.operatingMode === 'AUTOMATIC' || pump?.operatingMode === 'MANUAL'
+            ? pump.operatingMode
+            : 'OFF'
+        }
         disabled={disabled || pendingMode}
         onChange={(v) => void handleModeChange(v)}
         options={[
-          { value: 'OFF', label: 'OFF' },
-          { value: 'AUTOMATIC', label: 'AUTOMATIC' },
-          { value: 'MANUAL', label: 'MANUAL' },
-          { value: 'SERVICE', label: 'SERVICE' },
-          { value: 'PREDICTIVE', label: 'PREDICTIVE (Disabled)', disabled: true },
+          { value: 'AUTOMATIC', label: 'Automatic' },
+          { value: 'MANUAL', label: 'Manual' },
+          { value: 'OFF', label: 'Off' },
         ]}
       />
     </PermissionGuard>

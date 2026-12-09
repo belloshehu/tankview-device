@@ -83,9 +83,14 @@ bool ApiRouter::dispatchDiagnosticsAndMaintenanceRoutes(const char* sub, const A
                         req.method == HttpMethod::HTTP_M_PUT ||
                         req.method == HttpMethod::HTTP_M_PATCH);
 
+#if TANKVIEW_PROD_BUILD
+    const security::EndpointAccessLevel accessLevel =
+        security::EndpointAccessLevel::ACCESS_ADMINISTRATOR;
+#else
     const security::EndpointAccessLevel accessLevel =
         isMut ? security::EndpointAccessLevel::ACCESS_AUTHENTICATED
               : security::EndpointAccessLevel::ACCESS_PUBLIC;
+#endif
     if (!ensureAuthAndRate(
             req, resp, accessLevel, isMut,
             isMut ? ratelimit::RateLimitCategory::RL_CONFIG_MUTATION

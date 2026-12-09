@@ -68,11 +68,11 @@ RoutePermissionEntry AuthorizationManager::lookupRestEndpoint(api::HttpMethod me
                         method == api::HttpMethod::HTTP_M_PATCH ||
                         method == api::HttpMethod::HTTP_M_DELETE);
 
-    // Public non-sensitive discovery & auth bootstrap endpoints
+    // Public non-sensitive discovery, domestic home summary & auth bootstrap endpoints
     if (method == api::HttpMethod::HTTP_M_GET &&
         (strcmp(sub, "/device") == 0 || strcmp(sub, "/capabilities") == 0 ||
-         strcmp(sub, "/status") == 0 || strcmp(sub, "/auth/status") == 0 ||
-         strcmp(sub, "/auth/setup/status") == 0)) {
+         strcmp(sub, "/status") == 0 || strcmp(sub, "/public/home") == 0 ||
+         strcmp(sub, "/auth/status") == 0 || strcmp(sub, "/auth/setup/status") == 0)) {
         return {true, false, Permission::PERM_DEVICE_READ};
     }
     if (method == api::HttpMethod::HTTP_M_POST &&
@@ -103,18 +103,29 @@ RoutePermissionEntry AuthorizationManager::lookupRestEndpoint(api::HttpMethod me
         return {false, true, Permission::PERM_SENSOR_CONFIGURE};
     }
 
-    // Calibration (read-only summaries PUBLIC; calibration sessions require SERVICE_TECH/ADMIN)
+    // Calibration (mutations require ADMIN/SERVICE; GET tightened to ADMIN in domestic prod)
     if (strcmp(sub, "/calibration") == 0 ||
         (strncmp(sub, "/calibration/", 13U) == 0 && !isMut)) {
+#if TANKVIEW_PROD_BUILD
+        return {false, false, Permission::PERM_SENSOR_CALIBRATE};
+#else
         return {true, false, Permission::PERM_SENSOR_READ};
+#endif
     }
     if (strncmp(sub, "/calibration/", 13U) == 0 && isMut) {
         return {false, true, Permission::PERM_SENSOR_CALIBRATE};
     }
 
-    // Pump & Commands (read-only status/config PUBLIC; start/stop/mode/config mutations protected)
-    if (strcmp(sub, "/pump/status") == 0 || (strcmp(sub, "/pump/config") == 0 && !isMut)) {
+    // Pump & Commands (status PUBLIC; config tightened to ADMIN in domestic prod; mutations protected)
+    if (strcmp(sub, "/pump/status") == 0) {
         return {true, false, Permission::PERM_PUMP_READ};
+    }
+    if (strcmp(sub, "/pump/config") == 0 && !isMut) {
+#if TANKVIEW_PROD_BUILD
+        return {false, false, Permission::PERM_PUMP_CONFIGURE};
+#else
+        return {true, false, Permission::PERM_PUMP_READ};
+#endif
     }
     if (strcmp(sub, "/pump/start") == 0) {
         return {false, true, Permission::PERM_PUMP_START};
@@ -132,19 +143,30 @@ RoutePermissionEntry AuthorizationManager::lookupRestEndpoint(api::HttpMethod me
         return {false, false, Permission::PERM_PUMP_READ};
     }
 
-    // Config & Redacted Config Backup
+    // Config, Display & Redacted Config Backup
+    if (strcmp(sub, "/display/config") == 0) {
+        return {false, isMut, Permission::PERM_PUMP_CONFIGURE};
+    }
     if (strcmp(sub, "/config/backup") == 0 && !isMut) {
         return {false, false, Permission::PERM_SECURITY_CONFIGURE};
     }
     if (strcmp(sub, "/config") == 0) {
+#if TANKVIEW_PROD_BUILD
+        return {false, isMut, Permission::PERM_PUMP_CONFIGURE};
+#else
         return {!isMut, isMut,
                 isMut ? Permission::PERM_PUMP_CONFIGURE : Permission::PERM_DEVICE_READ};
+#endif
     }
 
     // Phase 13 Energy Config, Bounded Analytics Summary & Historical Export
     if (strcmp(sub, "/energy/config") == 0) {
+#if TANKVIEW_PROD_BUILD
+        return {false, isMut, Permission::PERM_PUMP_CONFIGURE};
+#else
         return {!isMut, isMut,
                 isMut ? Permission::PERM_PUMP_CONFIGURE : Permission::PERM_STATISTICS_READ};
+#endif
     }
     if (strcmp(sub, "/analytics/summary") == 0 && !isMut) {
         return {true, false, Permission::PERM_STATISTICS_READ};
@@ -153,10 +175,16 @@ RoutePermissionEntry AuthorizationManager::lookupRestEndpoint(api::HttpMethod me
         return {false, false, Permission::PERM_HISTORY_READ};
     }
 
-    // Safety & Faults (read-only status/faults PUBLIC; ack/reset protected)
-    if (strcmp(sub, "/safety/status") == 0 || strcmp(sub, "/safety/capabilities") == 0 ||
-        strcmp(sub, "/faults") == 0 || (strncmp(sub, "/faults/", 8U) == 0 && !isMut)) {
+    // Safety & Faults (safety summary PUBLIC; detailed fault records tightened to ADMIN in prod)
+    if (strcmp(sub, "/safety/status") == 0 || strcmp(sub, "/safety/capabilities") == 0) {
         return {true, false, Permission::PERM_SAFETY_READ};
+    }
+    if (strcmp(sub, "/faults") == 0 || (strncmp(sub, "/faults/", 8U) == 0 && !isMut)) {
+#if TANKVIEW_PROD_BUILD
+        return {false, false, Permission::PERM_SYSTEM_DIAGNOSTICS};
+#else
+        return {true, false, Permission::PERM_SAFETY_READ};
+#endif
     }
     if (strcmp(sub, "/faults/acknowledge") == 0) {
         return {false, true, Permission::PERM_FAULT_ACKNOWLEDGE};
@@ -165,9 +193,13 @@ RoutePermissionEntry AuthorizationManager::lookupRestEndpoint(api::HttpMethod me
         return {false, true, Permission::PERM_FAULT_RESET_REQUEST};
     }
 
-    // History, Statistics & Predictions (read-only PUBLIC; reset protected)
+    // History, Statistics & Predictions (detailed history tightened to ADMIN in domestic prod)
     if (strncmp(sub, "/history/", 9U) == 0) {
+#if TANKVIEW_PROD_BUILD
+        return {false, false, Permission::PERM_HISTORY_READ};
+#else
         return {true, false, Permission::PERM_HISTORY_READ};
+#endif
     }
     if (strcmp(sub, "/statistics") == 0 || strncmp(sub, "/statistics/", 12U) == 0) {
         return {true, false, Permission::PERM_STATISTICS_READ};
@@ -185,16 +217,25 @@ RoutePermissionEntry AuthorizationManager::lookupRestEndpoint(api::HttpMethod me
                 isMut ? Permission::PERM_NETWORK_CONFIGURE : Permission::PERM_NETWORK_READ};
     }
 
-    // Phase 16: Predictive Maintenance & Advanced Fault Diagnostics (GET PUBLIC; mutations protected)
+    // Phase 16: Predictive Maintenance & Advanced Fault Diagnostics (tightened to ADMIN in prod)
     if (strncmp(sub, "/diagnostics/findings/", 22U) == 0 && isMut) {
         return {false, true, Permission::PERM_FAULT_ACKNOWLEDGE};
     }
     if (strncmp(sub, "/diagnostics/", 13U) == 0 && !isMut) {
+#if TANKVIEW_PROD_BUILD
+        return {false, false, Permission::PERM_SYSTEM_DIAGNOSTICS};
+#else
         return {true, false, Permission::PERM_PREDICTION_READ};
+#endif
     }
     if (strncmp(sub, "/maintenance/", 13U) == 0) {
+#if TANKVIEW_PROD_BUILD
+        return {false, isMut,
+                isMut ? Permission::PERM_FAULT_ACKNOWLEDGE : Permission::PERM_SYSTEM_DIAGNOSTICS};
+#else
         return {!isMut, isMut,
                 isMut ? Permission::PERM_FAULT_ACKNOWLEDGE : Permission::PERM_PREDICTION_READ};
+#endif
     }
 
     // Phase 17: Signed OTA Firmware Update, Factory Reset, Recovery & Security Posture (ADMIN/DIAG only)

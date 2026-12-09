@@ -46,3 +46,19 @@
 | Physical BLE `MOBILE` profile LESC pairing & telemetry (`esp32dev_prod_connected`) | Requires switching to `MOBILE` profile + smartphone BLE client | Run with `mobile-ble-reference` / nRF Connect |
 | Wired Float Switch, Resistive Reed Ladder, HX710B Pressure Sensor & Low-V Relay Switching | Sensors & test relay load not physically wired on bench PCB during session | Wire sensors on test rig and run `HW-03..HW-14` |
 | **72-Hour Continuous Reliability & Stress Soak** | Requires 72 continuous wall-clock hours | Run `scripts/hw_soak_logger.py --port COM3 --duration-hours 72` |
+
+---
+
+## 4. Phase 18.1 Domestic UX & Single-Admin Verification (`2026-12-09`)
+
+| Verification Gate | Class | Result | Evidence |
+|---|---|---|---|
+| `pio run -e esp32dev_prod_wifi` | `[COMPILE-TIME]` | **PASS** | `1,340,665 B` Flash (`78.68%` of `app0`, `-1,751 B` vs pre-18.1), `96,748 B` static DRAM (`29.53%`) |
+| `pio run -e esp32dev_prod_connected` | `[COMPILE-TIME]` | **PASS** | `1,607,421 B` Flash (`94.34%` of `app0`, `-1,411 B`), `111,464 B` static DRAM (`34.02%`, `-144 B`) |
+| `pio run -e esp32dev` | `[COMPILE-TIME]` | **PASS** | `1,637,949 B` Flash (`96.13%`), `123,944 B` static DRAM (`37.82%`) |
+| `npm run typecheck` & `npm run lint` | `[HOST TEST]` | **PASS** | `tsc --noEmit` `0` errors; `eslint src tests` `0` errors |
+| `npm run test` (Vitest) | `[HOST TEST]` | **PASS** | **`15/15` suites, `64/64` tests PASS** (incl. new `domestic-ux-phase18-1.test.tsx`: public Home float honesty, mandatory factory password-change gate, 3-tab nav, 3 pump modes, 7 Settings groups, Display settings, 6-step Wizard) |
+| `node scripts/build_dashboard.mjs` (`PROD_LITE`) | `[HOST BUILD]` | **PASS** | `94.31 KiB` staged (`49.1%` of `192 KiB` `webui`), `0` CDNs, `0` mock leaks, all `/www/...` paths `<= 31` chars |
+| `node scripts/test_firmware_release.mjs` | `[HOST TEST]` | **PASS (`6/6`)** | ECDSA P-256 sign/verify, wrong key, downgrade, tamper rejection |
+| Mock Preview Visual Screenshot Check | `[SIMULATED / MOCK PREVIEW]` | **PASS** | Captured `p18_1_home_desktop.png`, `p18_1_home_mobile.png`, `p18_1_admin_login.png` via headless Chrome against local Vite mock preview |
+| Physical Hardware Flashing (`COM3`) of Phase 18.1 Build | `[PENDING PHYSICAL EXECUTION]` | **AWAITING APPROVAL** | Not flashed per `AGENTS.md` Rule 25 & Phase 18.1 Section 14 |

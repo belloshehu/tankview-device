@@ -8,6 +8,7 @@
 #include "AuthTypes.h"
 #include "EnergyEstimator.h"
 #include "HistoricalRecord.h"
+#include "feature_config.h"
 
 namespace tankview {
 namespace hal { class IClock; }
@@ -40,6 +41,7 @@ class ApplicationCoordinator;
 }
 namespace ble { class BleManager; }
 namespace maintenance { class PredictiveMaintenanceEngine; }
+namespace display { class DisplayManager; }
 
 namespace api {
 
@@ -67,6 +69,7 @@ struct ApiServiceDeps {
     maintenance::PredictiveMaintenanceEngine* maintenanceEngine;
     ota::FirmwareUpdateManager*               firmwareUpdate;
     storage::FactoryResetManager*             factoryReset;
+    display::DisplayManager*                  displayManager;
 };
 
 // Centralized /api/v1 REST router, request validator & 41-endpoint dispatcher (Phase 9 Sec 5-22).
@@ -95,6 +98,10 @@ private:
     void handleGetDevice(const ApiRequest& req, ApiResponse& resp);
     void handleGetCapabilities(const ApiRequest& req, ApiResponse& resp);
     void handleGetStatus(const ApiRequest& req, ApiResponse& resp);
+    void handleGetPublicHome(const ApiRequest& req, ApiResponse& resp);
+    void handleGetDisplayConfig(const ApiRequest& req, ApiResponse& resp);
+    void handlePutDisplayConfig(const ApiRequest& req, ApiResponse& resp,
+                                const security::AuthContext& auth);
 
     void handleGetSensors(const ApiRequest& req, ApiResponse& resp);
     void handleGetSensorsStatus(const ApiRequest& req, ApiResponse& resp);
@@ -198,6 +205,7 @@ private:
                                  const security::AuthContext& auth, const char* targetSessionId);
     void handlePostAuthRecovery(const ApiRequest& req, ApiResponse& resp);
     void handlePostAuthOwnershipTransfer(const ApiRequest& req, ApiResponse& resp);
+#if ENABLE_MULTI_USER_MANAGEMENT
     void handleGetUsers(const ApiRequest& req, ApiResponse& resp);
     void handlePostUsers(const ApiRequest& req, ApiResponse& resp,
                          const security::AuthContext& auth);
@@ -210,6 +218,7 @@ private:
                                      const security::AuthContext& auth, uint32_t targetId);
     void handlePostUserSessionsRevoke(const ApiRequest& req, ApiResponse& resp,
                                       const security::AuthContext& auth, uint32_t targetId);
+#endif
     void handleGetSecurityAudit(const ApiRequest& req, ApiResponse& resp);
 
     ApiServiceDeps                    deps_;

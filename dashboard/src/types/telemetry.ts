@@ -909,3 +909,70 @@ export interface MaintenanceRecordData {
   verificationPending: boolean;
   improvementVerified: boolean;
 }
+
+// ============================================================================
+// Phase 18.1: Domestic Public Home & Display Settings Types
+// ============================================================================
+
+export type DomesticHealthCategory =
+  | 'NORMAL'
+  | 'ATTENTION_REQUIRED'
+  | 'PUMP_STOPPED_PROTECTION';
+
+export interface DomesticWarningItem {
+  title: string;
+  message: string;
+  action: string;
+  isProtectionStop: boolean;
+}
+
+export interface PublicHomeData {
+  branding: string;
+  deviceName: string;
+  deviceId: string;
+  firmwareVersion: string;
+  waterLevel: {
+    primarySensor: SensorType;
+    sourceClassification: 'MEASURED' | 'ESTIMATED' | 'STALE' | 'UNAVAILABLE';
+    sensorStatus: 'GOOD' | 'CHECK_SENSOR' | 'CALIBRATION_NEEDED' | 'UNAVAILABLE';
+    measurementValid: boolean;
+    tankCapacityLiters: number | null;
+    waterLevelPct: number | null;
+    waterVolumeLiters: number | null;
+    floatSwitchState: FloatSwitchState | null;
+  };
+  pump: {
+    state: 'OFF' | 'RUNNING' | 'COOLDOWN' | 'STOPPED_PROTECTION';
+    operatingMode: 'AUTOMATIC' | 'MANUAL' | 'OFF';
+    running: boolean;
+    currentSessionSec: number;
+    cooldownRemainingSec: number;
+    todayRuntimeSec: number | null;
+    todayRuntimeReliable: boolean;
+  };
+  estimate: {
+    source: 'ESTIMATED' | 'UNAVAILABLE';
+    targetLabel: string | null;
+    timeToTargetSec: number | null;
+    confidencePct: number;
+  };
+  health: {
+    category: DomesticHealthCategory;
+    label: string;
+    headline: string;
+    recommendedAction: string;
+    resetRequired: boolean;
+    warnings: DomesticWarningItem[];
+  };
+  setupRecommended: boolean;
+  factoryDefaultPasswordActive: boolean;
+}
+
+export interface DisplayConfigData {
+  contrast: number;
+  minContrast: number;
+  maxContrast: number;
+  defaultContrast: number;
+  sleepTimeoutSec: number;
+  allowedTimeoutsSec: number[];
+}

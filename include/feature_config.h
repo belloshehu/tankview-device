@@ -73,6 +73,23 @@
 #endif
 #endif
 
+// Phase 18.1: Domestic single-admin authentication model (no multi-user CRUD in prod)
+#ifndef ENABLE_SINGLE_ADMIN_MODE
+#if TANKVIEW_PROD_BUILD
+#define ENABLE_SINGLE_ADMIN_MODE 1
+#else
+#define ENABLE_SINGLE_ADMIN_MODE 0
+#endif
+#endif
+
+#ifndef ENABLE_MULTI_USER_MANAGEMENT
+#if TANKVIEW_PROD_BUILD
+#define ENABLE_MULTI_USER_MANAGEMENT 0
+#else
+#define ENABLE_MULTI_USER_MANAGEMENT 1
+#endif
+#endif
+
 // Bluetooth Low Energy (NimBLE peripheral) — 0 in esp32dev_prod_wifi, 1 in connected/dev
 #ifndef ENABLE_BLE
 #define ENABLE_BLE 1

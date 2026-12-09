@@ -14,6 +14,9 @@ DisplayManager::DisplayManager(IGraphicalDisplay& display, const hal::IClock& cl
       recoveryIntervalMs_(app_config::DISPLAY_RECOVERY_INTERVAL_MS),
       lastRenderMs_(0U),
       lastRecoveryAttemptMs_(0U),
+      lastActivityMs_(0U),
+      contrast_(app_config::DISPLAY_DEFAULT_CONTRAST),
+      sleepTimeoutSec_(app_config::DISPLAY_DEFAULT_TIMEOUT_SEC),
       hasRenderedOnce_(false),
       forceRefresh_(true),
       stats_{0U, 0U, 0U, 0U, 0U} {
@@ -116,7 +119,41 @@ size_t DisplayManager::processButtonEvents(hal::ButtonManager& buttonManager) {
     return processed;
 }
 
+bool DisplayManager::setContrast(uint8_t contrast) {
+    if (contrast < app_config::DISPLAY_CONTRAST_MIN) {
+        contrast = app_config::DISPLAY_CONTRAST_MIN;
+    } else if (contrast > app_config::DISPLAY_CONTRAST_MAX) {
+        contrast = app_config::DISPLAY_CONTRAST_MAX;
+    }
+    contrast_ = contrast;
+    forceRefresh_ = true;
+    return display_.isAvailable() ? display_.setContrast(contrast_) : true;
+}
+
+void DisplayManager::setSleepTimeoutSec(uint16_t timeoutSec) {
+    sleepTimeoutSec_ = timeoutSec;
+    lastActivityMs_  = clock_.millis();
+    if (timeoutSec == 0U && display_.isSleeping()) {
+        wakeDisplay();
+    }
+}
+
+void DisplayManager::wakeDisplay() {
+    lastActivityMs_ = clock_.millis();
+    if (display_.isSleeping()) {
+        (void)display_.setSleep(false);
+        forceRefresh_ = true;
+    }
+}
+
 DisplayNavAction DisplayManager::handleButtonEvent(const hal::ButtonEvent& event) {
+    lastActivityMs_ = clock_.millis();
+    if (display_.isSleeping()) {
+        // First button press wakes the display without firing a blind action
+        (void)display_.setSleep(false);
+        forceRefresh_ = true;
+        return DisplayNavAction::NONE;
+    }
     if (activeIndex_ < 0 || screens_[activeIndex_] == nullptr) {
         return DisplayNavAction::NONE;
     }
@@ -166,6 +203,7 @@ bool DisplayManager::tick() {
             lastRecoveryAttemptMs_ = nowMs;
             ++stats_.recoveryAttempts;
             if (display_.init() && display_.isAvailable()) {
+                (void)display_.setContrast(contrast_);
                 syncRegistryStatus(true);
                 forceRefresh_ = true;
             }
@@ -179,6 +217,14 @@ bool DisplayManager::tick() {
 
     if (display_.isSleeping()) {
         return false;
+    }
+
+    if (sleepTimeoutSec_ > 0U) {
+        const hal::TimeMs timeoutMs = static_cast<hal::TimeMs>(sleepTimeoutSec_) * 1000UL;
+        if ((nowMs - lastActivityMs_) >= timeoutMs) {
+            (void)display_.setSleep(true);
+            return false;
+        }
     }
 
     // Enforce configured refresh interval (provisional <= 5 FPS -> 200 ms minimum spacing).

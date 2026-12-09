@@ -7,6 +7,7 @@ import type {
   MeasurementSource,
   NetworkStatusData,
   PredictionSummaryData,
+  PublicHomeData,
   PumpConfigResponse,
   PumpStatusData,
   SafetyCapabilitiesData,
@@ -32,6 +33,7 @@ import { configRevision } from './deviceStore';
 import { pushToast } from './toastStore';
 
 export const sensorStatus = signal<SensorStatusData | null>(null);
+export const publicHome = signal<PublicHomeData | null>(null);
 export const lastTrustedSensor = signal<SensorStatusData | null>(null);
 export const pumpStatus = signal<PumpStatusData | null>(null);
 export const pumpConfig = signal<PumpConfigResponse | null>(null);
@@ -460,6 +462,7 @@ export function applyWsEnvelope(frame: WsEnvelope): WsApplyResult {
 
 export function resetTelemetryStore(): void {
   sensorStatus.value = null;
+  publicHome.value = null;
   lastTrustedSensor.value = null;
   pumpStatus.value = null;
   pumpConfig.value = null;

@@ -9,6 +9,8 @@
 #include "AuthenticationManager.h"
 #include "CommandGateway.h"
 #include "DeviceIdentity.h"
+#include "DisplayManager.h"
+#include "DomesticFaultTranslator.h"
 #include "HalInterfaces.h"
 #include "PredictionEngine.h"
 #include "PumpController.h"
@@ -198,6 +200,28 @@ bool ApiRouter::ensureAuthAndRate(const ApiRequest& req, ApiResponse& resp,
                                           "csrf_validation_failed");
             return false;
         }
+        // Phase 18.1: Mandatory initial password change gate — temporary factory session cannot
+        // control the pump or modify configuration until the administrator sets a new password!
+        if (outAuth.mustChangePassword) {
+            const bool allowedDuringPwChange =
+                (strcmp(req.path, "/api/v1/auth/password/change") == 0) ||
+                (strcmp(req.path, "/api/v1/auth/logout") == 0) ||
+                (strcmp(req.path, "/api/v1/auth/me") == 0) ||
+                (strcmp(req.path, "/api/v1/auth/session") == 0) ||
+                (strcmp(req.path, "/api/v1/auth/csrf") == 0) ||
+                (strcmp(req.path, "/api/v1/auth/status") == 0) ||
+                (strcmp(req.path, "/api/v1/auth/setup/status") == 0);
+            if (!allowedDuringPwChange) {
+                deps_.authManager->getAuditService().recordEvent(
+                    auth::SecurityAuditEventType::AUDIT_UNAUTHORIZED_API, outAuth.userId, "rest",
+                    false, "password_change_required");
+                ApiResponseHelper::writeError(
+                    resp, 403U, "PASSWORD_CHANGE_REQUIRED",
+                    "Change the temporary administrator password before using this control", reqId,
+                    "factory_password_must_change");
+                return false;
+            }
+        }
     } else {
         const security::AuthDecision dec =
             deps_.security->authorize(outAuth, level, isMutation, req.path, req.identity.origin);
@@ -365,6 +389,35 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
         }
         return;
     }
+    if (strcmp(sub, "/public/home") == 0) {
+        if (req.method != HttpMethod::HTTP_M_GET) {
+            ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
+            return;
+        }
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
+                              ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
+            handleGetPublicHome(req, resp);
+        }
+        return;
+    }
+    if (strcmp(sub, "/display/config") == 0) {
+        if (req.method == HttpMethod::HTTP_M_GET) {
+            if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_ADMINISTRATOR,
+                                  false, ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
+                handleGetDisplayConfig(req, resp);
+            }
+            return;
+        }
+        if (req.method == HttpMethod::HTTP_M_PUT) {
+            if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_ADMINISTRATOR,
+                                  true, ratelimit::RateLimitCategory::RL_CONFIG_MUTATION, auth)) {
+                handlePutDisplayConfig(req, resp, auth);
+            }
+            return;
+        }
+        ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET or PUT", reqId);
+        return;
+    }
 
     // ------------------------------------------------------------------------
     // Section 10: Sensor Endpoints (read-only monitoring is PUBLIC)
@@ -426,7 +479,12 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
     }
     if (strcmp(sub, "/pump/config") == 0) {
         if (req.method == HttpMethod::HTTP_M_GET) {
-            if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC,
+#if TANKVIEW_PROD_BUILD
+            const auto cfgAccess = security::EndpointAccessLevel::ACCESS_ADMINISTRATOR;
+#else
+            const auto cfgAccess = security::EndpointAccessLevel::ACCESS_PUBLIC;
+#endif
+            if (ensureAuthAndRate(req, resp, cfgAccess,
                                   false, ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
                 handleGetPumpConfig(req, resp);
             }
@@ -496,7 +554,12 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
     // ------------------------------------------------------------------------
     if (strcmp(sub, "/config") == 0) {
         if (req.method == HttpMethod::HTTP_M_GET) {
-            if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC,
+#if TANKVIEW_PROD_BUILD
+            const auto cfgAccess = security::EndpointAccessLevel::ACCESS_ADMINISTRATOR;
+#else
+            const auto cfgAccess = security::EndpointAccessLevel::ACCESS_PUBLIC;
+#endif
+            if (ensureAuthAndRate(req, resp, cfgAccess,
                                   false, ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
                 handleGetConfig(req, resp);
             }
@@ -525,7 +588,12 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
     }
     if (strcmp(sub, "/energy/config") == 0) {
         if (req.method == HttpMethod::HTTP_M_GET) {
-            if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC,
+#if TANKVIEW_PROD_BUILD
+            const auto cfgAccess = security::EndpointAccessLevel::ACCESS_ADMINISTRATOR;
+#else
+            const auto cfgAccess = security::EndpointAccessLevel::ACCESS_PUBLIC;
+#endif
+            if (ensureAuthAndRate(req, resp, cfgAccess,
                                   false, ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
                 handleGetEnergyConfig(req, resp);
             }
@@ -543,14 +611,19 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
     }
 
     // ------------------------------------------------------------------------
-    // Section 15: Calibration Endpoints (read-only summaries PUBLIC; mutations ADMIN)
+    // Section 15: Calibration Endpoints (tightened to ADMIN in domestic prod)
     // ------------------------------------------------------------------------
     if (strcmp(sub, "/calibration") == 0) {
         if (req.method != HttpMethod::HTTP_M_GET) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
+#if TANKVIEW_PROD_BUILD
+        const auto calReadAccess = security::EndpointAccessLevel::ACCESS_ADMINISTRATOR;
+#else
+        const auto calReadAccess = security::EndpointAccessLevel::ACCESS_PUBLIC;
+#endif
+        if (ensureAuthAndRate(req, resp, calReadAccess, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             handleGetCalibrationAll(req, resp);
         }
@@ -561,7 +634,12 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
+#if TANKVIEW_PROD_BUILD
+        const auto calReadAccess = security::EndpointAccessLevel::ACCESS_ADMINISTRATOR;
+#else
+        const auto calReadAccess = security::EndpointAccessLevel::ACCESS_PUBLIC;
+#endif
+        if (ensureAuthAndRate(req, resp, calReadAccess, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             handleGetCalibrationPreview(req, resp);
         }
@@ -616,7 +694,12 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
+#if TANKVIEW_PROD_BUILD
+        const auto calReadAccess = security::EndpointAccessLevel::ACCESS_ADMINISTRATOR;
+#else
+        const auto calReadAccess = security::EndpointAccessLevel::ACCESS_PUBLIC;
+#endif
+        if (ensureAuthAndRate(req, resp, calReadAccess, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             handleGetCalibrationSensor(req, resp, sub + 13U);
         }
@@ -653,7 +736,12 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
+#if TANKVIEW_PROD_BUILD
+        const auto faultReadAccess = security::EndpointAccessLevel::ACCESS_ADMINISTRATOR;
+#else
+        const auto faultReadAccess = security::EndpointAccessLevel::ACCESS_PUBLIC;
+#endif
+        if (ensureAuthAndRate(req, resp, faultReadAccess, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             handleGetFaults(req, resp);
         }
@@ -686,7 +774,12 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
             ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
+#if TANKVIEW_PROD_BUILD
+        const auto faultReadAccess = security::EndpointAccessLevel::ACCESS_ADMINISTRATOR;
+#else
+        const auto faultReadAccess = security::EndpointAccessLevel::ACCESS_PUBLIC;
+#endif
+        if (ensureAuthAndRate(req, resp, faultReadAccess, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             char* endPtr          = nullptr;
             const unsigned long f = strtoul(sub + 8U, &endPtr, 10);
@@ -725,7 +818,12 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
                                           "Unknown history collection", reqId);
             return;
         }
-        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
+#if TANKVIEW_PROD_BUILD
+        const auto histReadAccess = security::EndpointAccessLevel::ACCESS_ADMINISTRATOR;
+#else
+        const auto histReadAccess = security::EndpointAccessLevel::ACCESS_PUBLIC;
+#endif
+        if (ensureAuthAndRate(req, resp, histReadAccess, false,
                               ratelimit::RateLimitCategory::RL_HISTORY_QUERY, auth)) {
             handleGetHistory(req, resp, hType);
         }
@@ -1010,10 +1108,12 @@ void ApiRouter::handleGetCapabilities(const ApiRequest& req, ApiResponse& resp) 
     w.keyString("factoryDefaultSensor", "FLOAT_SWITCH");
     w.key("supportedOperatingModes");
     w.beginArray();
-    w.valueString("OFF");
     w.valueString("AUTOMATIC");
     w.valueString("MANUAL");
+    w.valueString("OFF");
+#if !TANKVIEW_PROD_BUILD
     w.valueString("SERVICE");
+#endif
     w.endArray();
     w.key("communicationInterfaces");
     w.beginArray();
@@ -1057,6 +1157,317 @@ void ApiRouter::handleGetStatus(const ApiRequest& req, ApiResponse& resp) {
     w.keyBool("authenticationEnforced", true);
     w.endObject();
     ApiResponseHelper::endSuccess(w, resp, 200U, req.identity.requestId, getCurrentConfigRevision());
+}
+
+void ApiRouter::handleGetPublicHome(const ApiRequest& req, ApiResponse& resp) {
+    // Phase 18.1 Section 4: Strictly sanitized public domestic summary.
+    // Never exposes credentials, network secrets, detailed diagnostics, or private history.
+    JsonWriter w(resp.bodyBuf, resp.bodyCap);
+    ApiResponseHelper::beginSuccess(w);
+    w.beginObject();
+    w.keyString("branding", "TankView");
+    w.keyString("deviceName",
+                deps_.identity != nullptr ? deps_.identity->getInfo().deviceName : FW_PRODUCT_NAME);
+    w.keyString("deviceId", deps_.identity != nullptr ? deps_.identity->getDeviceId() : "TV-UNKNOWN");
+    w.keyString("firmwareVersion", FW_VERSION_STRING);
+
+    bool installationVerified = false;
+    bool primarySensorHealthy = false;
+    bool isFloatOnly          = true;
+
+    w.key("waterLevel");
+    w.beginObject();
+    if (deps_.sensorManager != nullptr) {
+        const sensors::SensorSystemConfiguration& sc = deps_.sensorManager->getConfig();
+        const sensors::SensorMeasurement& m          = deps_.sensorManager->getActiveMeasurement();
+        installationVerified                         = sc.installationVerified;
+        primarySensorHealthy =
+            m.measurementValid && (m.health == sensors::SensorHealthState::HEALTHY);
+        isFloatOnly = (m.sensorType == sensors::SensorType::FLOAT_SWITCH ||
+                       sc.primaryType == sensors::SensorType::FLOAT_SWITCH);
+
+        const hal::TimeMs nowMs = deps_.clock != nullptr ? deps_.clock->millis() : 0UL;
+        const uint32_t ageMs    = (nowMs >= m.timestampMs) ? (nowMs - m.timestampMs) : 0UL;
+        const bool isStale      = (ageMs > app_config::SENSOR_DEFAULT_STALE_MS);
+
+        const char* sourceCls = "UNAVAILABLE";
+        if (!m.measurementValid) {
+            sourceCls = "UNAVAILABLE";
+        } else if (isStale) {
+            sourceCls = "STALE";
+        } else if (m.source == sensors::MeasurementSource::ESTIMATED) {
+            sourceCls = "ESTIMATED";
+        } else {
+            sourceCls = "MEASURED";
+        }
+
+        const char* sensorSimple = "UNAVAILABLE";
+        if (m.calibrationStatus == sensors::CalibrationStatus::UNCALIBRATED && !isFloatOnly) {
+            sensorSimple = "CALIBRATION_NEEDED";
+        } else if (m.measurementValid && m.health == sensors::SensorHealthState::HEALTHY &&
+                   !isStale) {
+            sensorSimple = "GOOD";
+        } else if (m.measurementValid) {
+            sensorSimple = "CHECK_SENSOR";
+        }
+
+        w.keyString("primarySensor", ApiResponseHelper::sensorTypeToApiStr(sc.primaryType));
+        w.keyString("sourceClassification", sourceCls);
+        w.keyString("sensorStatus", sensorSimple);
+        w.keyBool("measurementValid", m.measurementValid && !isStale);
+
+        if (sc.tankConfig.capacityLiters > 0.0f) {
+            w.keyFloat("tankCapacityLiters", sc.tankConfig.capacityLiters, 1U);
+        } else {
+            w.keyNull("tankCapacityLiters");
+        }
+
+        // Never invent percentages or liters for binary float switch sensors!
+        if (isFloatOnly) {
+            w.keyNull("waterLevelPct");
+            w.keyNull("waterVolumeLiters");
+            if (m.measurementValid && m.thresholdReached.hasValue()) {
+                w.keyString("floatSwitchState", m.thresholdReached.value ? "THRESHOLD_REACHED"
+                                                                         : "BELOW_THRESHOLD");
+            } else {
+                w.keyString("floatSwitchState", "UNKNOWN");
+            }
+        } else {
+            w.keyOptionalFloat("waterLevelPct", m.measurementValid && m.waterLevelPct.hasValue(),
+                               m.waterLevelPct.valueOr(0.0f), 1U);
+            w.keyOptionalFloat("waterVolumeLiters",
+                               m.measurementValid && m.waterVolumeLiters.hasValue(),
+                               m.waterVolumeLiters.valueOr(0.0f), 1U);
+            w.keyNull("floatSwitchState");
+        }
+    } else {
+        w.keyString("primarySensor", "FLOAT_SWITCH");
+        w.keyString("sourceClassification", "UNAVAILABLE");
+        w.keyString("sensorStatus", "UNAVAILABLE");
+        w.keyBool("measurementValid", false);
+        w.keyNull("tankCapacityLiters");
+        w.keyNull("waterLevelPct");
+        w.keyNull("waterVolumeLiters");
+        w.keyString("floatSwitchState", "UNKNOWN");
+    }
+    w.endObject();
+
+    bool pumpLockedOut        = false;
+    bool safetyShutdownActive = false;
+    if (deps_.safetyManager != nullptr) {
+        const safety::SafetyTelemetrySnapshot sf = deps_.safetyManager->getTelemetrySnapshot();
+        pumpLockedOut                            = sf.lockoutActive;
+        safetyShutdownActive =
+            (sf.safetyState == safety::SafetyState::LOCKOUT ||
+             sf.safetyState == safety::SafetyState::SHUTDOWN_REQUIRED);
+    }
+
+    w.key("pump");
+    w.beginObject();
+    bool pumpRunning = false;
+    if (deps_.pumpController != nullptr) {
+        const pump::PumpTelemetrySnapshot pt = deps_.pumpController->getTelemetrySnapshot();
+        pumpRunning                          = pt.commandedRelayOn;
+        const char* simpleState              = "OFF";
+        if (pumpLockedOut || safetyShutdownActive) {
+            simpleState = "STOPPED_PROTECTION";
+        } else if (pt.commandedRelayOn) {
+            simpleState = "RUNNING";
+        } else if (pt.cooldownRemainingSec > 0UL) {
+            simpleState = "COOLDOWN";
+        }
+        const char* simpleMode = "OFF";
+        if (pt.operatingMode == pump::PumpMode::AUTOMATIC) {
+            simpleMode = "AUTOMATIC";
+        } else if (pt.operatingMode == pump::PumpMode::MANUAL) {
+            simpleMode = "MANUAL";
+        }
+        w.keyString("state", simpleState);
+        w.keyString("operatingMode", simpleMode);
+        w.keyBool("running", pumpRunning);
+        w.keyUInt("currentSessionSec", pt.currentRuntimeSec);
+        w.keyUInt("cooldownRemainingSec", pt.cooldownRemainingSec);
+
+        // Reliable today's pumping duration: report synced daily aggregate when available,
+        // or session-boot runtime if uptime <= 24 h (honestly tagged).
+        const bool timeSynced =
+            (deps_.timeService != nullptr && deps_.timeService->hasValidWallClock());
+        const uint32_t uptimeSec = deps_.clock != nullptr ? (deps_.clock->millis() / 1000UL) : 0UL;
+        if (timeSynced && deps_.storageManager != nullptr) {
+            stats::HistoricalAggregateSummary daySum{};
+            if (deps_.storageManager->computeAggregate(
+                    stats::AggregationWindowMode::CALENDAR_DAILY, daySum) ==
+                storage::StorageResult::SUCCESS) {
+                w.keyUInt("todayRuntimeSec",
+                          static_cast<uint32_t>(daySum.totalPumpingDurationSec) +
+                              pt.currentRuntimeSec);
+                w.keyBool("todayRuntimeReliable", true);
+            } else {
+                w.keyNull("todayRuntimeSec");
+                w.keyBool("todayRuntimeReliable", false);
+            }
+        } else if (uptimeSec <= 86400UL) {
+            w.keyUInt("todayRuntimeSec", pt.totalCommandedRuntimeSec);
+            w.keyBool("todayRuntimeReliable", true);
+        } else {
+            w.keyNull("todayRuntimeSec");
+            w.keyBool("todayRuntimeReliable", false);
+        }
+    } else {
+        w.keyString("state", "OFF");
+        w.keyString("operatingMode", "OFF");
+        w.keyBool("running", false);
+        w.keyUInt("currentSessionSec", 0UL);
+        w.keyUInt("cooldownRemainingSec", 0UL);
+        w.keyNull("todayRuntimeSec");
+        w.keyBool("todayRuntimeReliable", false);
+    }
+    w.endObject();
+
+    // Background predictive estimate (strictly advisory, clearly tagged ESTIMATED or UNAVAILABLE)
+    w.key("estimate");
+    w.beginObject();
+    if (deps_.predictionEngine != nullptr) {
+        const prediction::PredictionTelemetrySnapshot& pt = deps_.predictionEngine->getTelemetry();
+        if (pumpRunning && pt.timeToFullAvailable) {
+            w.keyString("source", "ESTIMATED");
+            w.keyString("targetLabel", "Full");
+            w.keyFloat("timeToTargetSec", pt.timeToFullSec, 0U);
+            w.keyFloat("confidencePct", pt.confidenceScorePct, 0U);
+        } else if (!pumpRunning && pt.timeToRefillAvailable) {
+            w.keyString("source", "ESTIMATED");
+            w.keyString("targetLabel", "Next refill");
+            w.keyFloat("timeToTargetSec", pt.timeToRefillSec, 0U);
+            w.keyFloat("confidencePct", pt.confidenceScorePct, 0U);
+        } else {
+            w.keyString("source", "UNAVAILABLE");
+            w.keyNull("targetLabel");
+            w.keyNull("timeToTargetSec");
+            w.keyFloat("confidencePct", 0.0f, 0U);
+        }
+    } else {
+        w.keyString("source", "UNAVAILABLE");
+        w.keyNull("targetLabel");
+        w.keyNull("timeToTargetSec");
+        w.keyFloat("confidencePct", 0.0f, 0U);
+    }
+    w.endObject();
+
+    // Translated domestic health summary (3 simple tiers, plain-English warnings)
+    const fault::FaultManager* fm =
+        (deps_.safetyManager != nullptr) ? &deps_.safetyManager->getFaultManager() : nullptr;
+    const fault::DomesticHealthSummary hSum = fault::DomesticFaultTranslator::summarize(
+        fm, pumpLockedOut, safetyShutdownActive, installationVerified, primarySensorHealthy);
+    w.key("health");
+    w.beginObject();
+    w.keyString("category", hSum.categoryCode);
+    w.keyString("label", hSum.categoryLabel);
+    w.keyString("headline", hSum.headline);
+    w.keyString("recommendedAction", hSum.recommendedAction);
+    w.keyBool("resetRequired", hSum.resetRequired);
+    w.key("warnings");
+    w.beginArray();
+    for (size_t i = 0U; i < hSum.warningCount; ++i) {
+        w.beginObject();
+        w.keyString("title", hSum.warnings[i].title);
+        w.keyString("message", hSum.warnings[i].message);
+        w.keyString("action", hSum.warnings[i].action);
+        w.keyBool("isProtectionStop", hSum.warnings[i].isProtectionStop);
+        w.endObject();
+    }
+    w.endArray();
+    w.endObject();
+
+    bool factoryDefaultActive = false;
+    if (deps_.authManager != nullptr) {
+        factoryDefaultActive = deps_.authManager->getTelemetrySnapshot().factoryDefaultActive;
+    }
+    w.keyBool("setupRecommended", !installationVerified || factoryDefaultActive);
+    w.keyBool("factoryDefaultPasswordActive", factoryDefaultActive);
+    w.endObject();
+    ApiResponseHelper::endSuccess(w, resp, 200U, req.identity.requestId, getCurrentConfigRevision());
+}
+
+void ApiRouter::handleGetDisplayConfig(const ApiRequest& req, ApiResponse& resp) {
+    uint8_t contrast   = app_config::DISPLAY_DEFAULT_CONTRAST;
+    uint16_t timeoutSc = app_config::DISPLAY_DEFAULT_TIMEOUT_SEC;
+    if (deps_.displayManager != nullptr) {
+        contrast  = deps_.displayManager->getContrast();
+        timeoutSc = deps_.displayManager->getSleepTimeoutSec();
+    } else if (deps_.storageManager != nullptr) {
+        const auto& dc = deps_.storageManager->getDeviceConfig();
+        contrast       = dc.displayContrast;
+        timeoutSc      = dc.displaySleepTimeoutSec;
+    }
+    JsonWriter w(resp.bodyBuf, resp.bodyCap);
+    ApiResponseHelper::beginSuccess(w);
+    w.beginObject();
+    w.keyUInt("contrast", contrast);
+    w.keyUInt("minContrast", app_config::DISPLAY_CONTRAST_MIN);
+    w.keyUInt("maxContrast", app_config::DISPLAY_CONTRAST_MAX);
+    w.keyUInt("defaultContrast", app_config::DISPLAY_DEFAULT_CONTRAST);
+    w.keyUInt("sleepTimeoutSec", timeoutSc);
+    w.key("allowedTimeoutsSec");
+    w.beginArray();
+    w.valueUInt(0U);
+    w.valueUInt(30U);
+    w.valueUInt(60U);
+    w.valueUInt(300U);
+    w.endArray();
+    w.endObject();
+    ApiResponseHelper::endSuccess(w, resp, 200U, req.identity.requestId, getCurrentConfigRevision());
+}
+
+void ApiRouter::handlePutDisplayConfig(const ApiRequest& req, ApiResponse& resp,
+                                       const security::AuthContext& /*auth*/) {
+    const char* reqId = req.identity.requestId;
+    if (!validateJsonBody(req, resp, reqId)) {
+        return;
+    }
+    bool changed      = false;
+    uint32_t contrast = deps_.displayManager != nullptr ? deps_.displayManager->getContrast()
+                                                        : app_config::DISPLAY_DEFAULT_CONTRAST;
+    uint32_t timeout  = deps_.displayManager != nullptr ? deps_.displayManager->getSleepTimeoutSec()
+                                                        : app_config::DISPLAY_DEFAULT_TIMEOUT_SEC;
+
+    if (JsonParser::hasKey(req.body, req.bodyLen, "contrast")) {
+        if (JsonParser::getUInt(req.body, req.bodyLen, "contrast", contrast) !=
+                JsonParser::ParseStatus::JSON_OK ||
+            contrast < app_config::DISPLAY_CONTRAST_MIN || contrast > app_config::DISPLAY_CONTRAST_MAX) {
+            ApiResponseHelper::writeError(resp, 422U, "INVALID_CONTRAST",
+                                          "contrast must be between 150 and 235", reqId);
+            return;
+        }
+        changed = true;
+    }
+    if (JsonParser::hasKey(req.body, req.bodyLen, "sleepTimeoutSec")) {
+        if (JsonParser::getUInt(req.body, req.bodyLen, "sleepTimeoutSec", timeout) !=
+                JsonParser::ParseStatus::JSON_OK ||
+            (timeout != 0UL && timeout != 30UL && timeout != 60UL && timeout != 300UL)) {
+            ApiResponseHelper::writeError(resp, 422U, "INVALID_TIMEOUT",
+                                          "sleepTimeoutSec must be 0, 30, 60, or 300", reqId);
+            return;
+        }
+        changed = true;
+    }
+    if (!changed) {
+        ApiResponseHelper::writeError(resp, 422U, "MISSING_FIELDS",
+                                      "Provide contrast or sleepTimeoutSec", reqId);
+        return;
+    }
+
+    if (deps_.displayManager != nullptr) {
+        (void)deps_.displayManager->setContrast(static_cast<uint8_t>(contrast));
+        deps_.displayManager->setSleepTimeoutSec(static_cast<uint16_t>(timeout));
+    }
+    if (deps_.storageManager != nullptr) {
+        storage::DeviceConfigurationRecord dc = deps_.storageManager->getDeviceConfig();
+        dc.displayContrast                    = static_cast<uint8_t>(contrast);
+        dc.displaySleepTimeoutSec             = static_cast<uint16_t>(timeout);
+        (void)deps_.storageManager->saveDeviceConfig(dc);
+    }
+
+    handleGetDisplayConfig(req, resp);
 }
 
 // ============================================================================
@@ -1465,6 +1876,14 @@ void ApiRouter::handlePutPumpMode(const ApiRequest& req, ApiResponse& resp,
                                       "DEC-SEC-04");
         return;
     }
+#if TANKVIEW_PROD_BUILD
+    if (targetMode != pump::PumpMode::AUTOMATIC && targetMode != pump::PumpMode::MANUAL &&
+        targetMode != pump::PumpMode::OFF) {
+        ApiResponseHelper::writeError(resp, 422U, "MODE_NOT_SUPPORTED",
+                                      "Only AUTOMATIC, MANUAL, and OFF modes are available", reqId);
+        return;
+    }
+#endif
     if (deps_.commandGateway == nullptr) {
         ApiResponseHelper::writeError(resp, 503U, "COMMAND_GATEWAY_UNAVAILABLE",
                                       "CommandGateway unavailable", reqId);

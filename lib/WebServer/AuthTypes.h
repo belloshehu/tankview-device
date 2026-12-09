@@ -77,6 +77,7 @@ struct AuthContext {
     bool     csrfVerified;
     bool     isMockAuth;
     bool     cookieAuth;
+    bool     mustChangePassword;
     uint32_t userId;
     uint32_t credentialRevision;
     char     principalId[32];

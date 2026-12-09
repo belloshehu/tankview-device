@@ -49,7 +49,8 @@ enum class AuthResultCode : uint8_t {
     AUTH_USER_NOT_FOUND,
     AUTH_DUPLICATE_USERNAME,
     AUTH_TRANSPORT_SECURITY_REQUIRED,
-    AUTH_WORKER_BUSY
+    AUTH_WORKER_BUSY,
+    AUTH_PASSWORD_CHANGE_REQUIRED
 };
 
 inline const char* authResultCodeToStr(AuthResultCode c) {
@@ -96,6 +97,8 @@ inline const char* authResultCodeToStr(AuthResultCode c) {
             return "AUTH_TRANSPORT_SECURITY_REQUIRED";
         case AuthResultCode::AUTH_WORKER_BUSY:
             return "AUTH_WORKER_BUSY";
+        case AuthResultCode::AUTH_PASSWORD_CHANGE_REQUIRED:
+            return "PASSWORD_CHANGE_REQUIRED";
         default:
             return "AUTH_ERROR";
     }
@@ -114,6 +117,7 @@ inline uint16_t authResultToHttpStatus(AuthResultCode c) {
         case AuthResultCode::AUTH_PERMISSION_DENIED:
         case AuthResultCode::AUTH_CSRF_FAILED:
         case AuthResultCode::AUTH_PHYSICAL_AUTH_REQUIRED:
+        case AuthResultCode::AUTH_PASSWORD_CHANGE_REQUIRED:
             return 403U;
         case AuthResultCode::AUTH_USER_NOT_FOUND:
             return 404U;
@@ -143,6 +147,7 @@ struct AuthOutcome {
     uint32_t       retryAfterSec;
     uint32_t       userId;
     UserRole       role;
+    bool           mustChangePassword;
     char           username[24];
     char           sessionId[20];
     char           rawTokenHex[app_config::AUTH_TOKEN_BYTES * 2U + 1U];  // Return once, zero after!
@@ -152,6 +157,8 @@ struct AuthOutcome {
 
 struct SecurityTelemetrySnapshot {
     bool                  initialSetupCompleted;
+    bool                  singleAdminMode;
+    bool                  factoryDefaultActive;
     bool                  credentialStoreCorrupted;
     bool                  nvsEncryptionActive;
     TransportSecurityMode transportMode;

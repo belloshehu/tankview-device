@@ -6,12 +6,11 @@ import { currentPath, initHashRouter, resolveActiveRoute } from './router';
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { ErrorState, LoadingSpinner, ToastRegion } from '../components/ui';
 import { TankViewLogo } from '../components/brand/TankViewLogo';
-import { LoginPage } from '../pages/LoginPage';
+import { ChangePasswordPage, LoginPage } from '../pages/LoginPage';
 import { SetupPage } from '../pages/SetupPage';
 import { RecoveryPage } from '../pages/RecoveryPage';
 import { OverviewPage } from '../pages/OverviewPage';
 import { PumpPage } from '../pages/PumpPage';
-import { MonitoringPage } from '../pages/FeatureFoundations';
 import { PreferencesPage } from '../pages/PreferencesPage';
 import { AccessDeniedPage, NotFoundPage } from '../pages/StatusPages';
 
@@ -46,12 +45,21 @@ function LazyPage({
   return <Comp />;
 }
 
+const loadMonitoring = () => import('../pages/FeatureFoundations').then((m) => m.MonitoringPage);
 const loadAnalytics = () => import('../pages/AnalyticsPage').then((m) => m.AnalyticsPage);
 const loadPredictions = () => import('../pages/PredictionsDiagnosticsPage').then((m) => m.PredictionsDiagnosticsPage);
 const loadMaintenance = () => import('../pages/MaintenancePage').then((m) => m.MaintenancePage);
 const loadSafety = () => import('../pages/SafetyPage').then((m) => m.SafetyPage);
 const loadCalibration = () => import('../pages/CalibrationWizardsPage').then((m) => m.CalibrationWizardsPage);
-const loadSettingsHub = () => import('../pages/SettingsPages').then((m) => m.SettingsHubPage);
+const loadDomesticSettingsHub = () =>
+  import('../pages/DomesticSettingsPages').then((m) => m.DomesticSettingsHubPage);
+const loadDisplaySettings = () =>
+  import('../pages/DomesticSettingsPages').then((m) => m.DisplaySettingsPage);
+const loadSecuritySettings = () =>
+  import('../pages/DomesticSettingsPages').then((m) => m.SecuritySettingsPage);
+const loadAdvancedSettings = () =>
+  import('../pages/DomesticSettingsPages').then((m) => m.AdvancedSettingsPage);
+const loadWizard = () => import('../pages/SetupWizardPage').then((m) => m.SetupWizardPage);
 const loadSensorSettings = () => import('../pages/SettingsPages').then((m) => m.SensorSettingsPage);
 const loadTankSettings = () => import('../pages/SettingsPages').then((m) => m.TankGeometrySettingsPage);
 const loadPumpSettings = () => import('../pages/SettingsPages').then((m) => m.PumpSettingsPage);
@@ -124,7 +132,7 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
-      document.title = `${activeRoute.title} — TankView 2.0`;
+      document.title = `${activeRoute.title} — TankView`;
     }
   }, [activeRoute.title]);
 
@@ -135,14 +143,16 @@ export function App(): JSX.Element {
           class="min-h-screen flex flex-col items-center justify-center gap-4 p-6"
           style={{ backgroundColor: 'var(--tv-bg)', color: 'var(--tv-text)' }}
         >
-          <TankViewLogo size={42} subtitle="Local Water Controller" />
-          <LoadingSpinner label="Connecting to local TankView controller..." />
+          <TankViewLogo size={42} subtitle="Water Controller" />
+          <LoadingSpinner label="Connecting to TankView..." />
         </div>
       );
     }
 
     if (activeRoute.isAuthLayout) {
       switch (activeRoute.routeId) {
+        case 'change-password':
+          return <ChangePasswordPage />;
         case 'setup':
           return <SetupPage />;
         case 'recovery':
@@ -159,10 +169,13 @@ export function App(): JSX.Element {
         page = <OverviewPage />;
         break;
       case 'monitoring':
-        page = <MonitoringPage />;
+        page = <LazyPage loader={loadMonitoring} label="Live Monitoring" />;
         break;
       case 'pump':
         page = <PumpPage />;
+        break;
+      case 'wizard':
+        page = <LazyPage loader={loadWizard} label="Guided Initial Setup" />;
         break;
       case 'analytics':
         page = <LazyPage loader={loadAnalytics} label="Historical Analytics" />;
@@ -174,40 +187,49 @@ export function App(): JSX.Element {
         page = <LazyPage loader={loadMaintenance} label="Predictive Maintenance" />;
         break;
       case 'safety':
-        page = <LazyPage loader={loadSafety} label="Safety & Faults" />;
+        page = <LazyPage loader={loadSafety} label="Fault History & Safety" />;
         break;
       case 'settings':
-        page = <LazyPage loader={loadSettingsHub} label="Settings" />;
+        page = <LazyPage loader={loadDomesticSettingsHub} label="Settings" />;
         break;
       case 'settings-sensors':
-        page = <LazyPage loader={loadSensorSettings} label="Sensor Configuration" />;
+        page = <LazyPage loader={loadSensorSettings} label="Water Level Sensor" />;
         break;
       case 'settings-calibration':
         page = <LazyPage loader={loadCalibration} label="Sensor Calibration" />;
         break;
       case 'settings-tank':
-        page = <LazyPage loader={loadTankSettings} label="Tank Geometry" />;
+        page = <LazyPage loader={loadTankSettings} label="Tank Settings" />;
         break;
       case 'settings-pump':
-        page = <LazyPage loader={loadPumpSettings} label="Pump & Safety Settings" />;
+        page = <LazyPage loader={loadPumpSettings} label="Pumping Settings" />;
         break;
       case 'settings-energy':
-        page = <LazyPage loader={loadEnergySettings} label="Energy & Tariff Settings" />;
+        page = <LazyPage loader={loadEnergySettings} label="Energy Settings" />;
         break;
       case 'settings-connectivity':
-        page = <LazyPage loader={loadNetworkSettings} label="Connectivity & Wi-Fi" />;
+        page = <LazyPage loader={loadNetworkSettings} label="Connectivity" />;
+        break;
+      case 'settings-display':
+        page = <LazyPage loader={loadDisplaySettings} label="Display Settings" />;
+        break;
+      case 'settings-security':
+        page = <LazyPage loader={loadSecuritySettings} label="Security" />;
+        break;
+      case 'settings-advanced':
+        page = <LazyPage loader={loadAdvancedSettings} label="Advanced Settings" />;
         break;
       case 'settings-users':
         page = <LazyPage loader={loadUserSettings} label="User Management" />;
         break;
       case 'settings-storage':
-        page = <LazyPage loader={loadStorageSettings} label="Storage & Config Backup" />;
+        page = <LazyPage loader={loadStorageSettings} label="Storage & Backup" />;
         break;
       case 'settings-firmware':
-        page = <LazyPage loader={loadFirmwareSystem} label="Firmware & Security" />;
+        page = <LazyPage loader={loadFirmwareSystem} label="Firmware & Factory Reset" />;
         break;
       case 'diagnostics':
-        page = <LazyPage loader={loadDiagnostics} label="System Diagnostics" />;
+        page = <LazyPage loader={loadDiagnostics} label="Detailed Diagnostics" />;
         break;
       case 'preferences':
         page = <PreferencesPage />;

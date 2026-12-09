@@ -34,9 +34,13 @@ function stripProdLitePlugin(prodLite: boolean): Plugin {
         'Promise.resolve(() => null)';
       return {
         code: code
+          .replace(/import\(['"]\.\.\/pages\/FeatureFoundations['"]\)\.then\(\(m\)\s*=>\s*m\.MonitoringPage\)/g, stub)
           .replace(/import\(['"]\.\.\/pages\/AnalyticsPage['"]\)\.then\(\(m\)\s*=>\s*m\.AnalyticsPage\)/g, stub)
           .replace(/import\(['"]\.\.\/pages\/PredictionsDiagnosticsPage['"]\)\.then\(\(m\)\s*=>\s*m\.PredictionsDiagnosticsPage\)/g, stub)
-          .replace(/import\(['"]\.\.\/pages\/MaintenancePage['"]\)\.then\(\(m\)\s*=>\s*m\.MaintenancePage\)/g, stub),
+          .replace(/import\(['"]\.\.\/pages\/MaintenancePage['"]\)\.then\(\(m\)\s*=>\s*m\.MaintenancePage\)/g, stub)
+          .replace(/import\(['"]\.\.\/pages\/SettingsPages['"]\)\.then\(\(m\)\s*=>\s*m\.EnergySettingsPage\)/g, stub)
+          .replace(/import\(['"]\.\.\/pages\/SettingsPages['"]\)\.then\(\(m\)\s*=>\s*m\.UserManagementPage\)/g, stub)
+          .replace(/import\(['"]\.\.\/pages\/SettingsPages['"]\)\.then\(\(m\)\s*=>\s*m\.StorageBackupPage\)/g, stub),
         map: null,
       };
     },

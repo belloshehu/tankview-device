@@ -6,6 +6,7 @@ import type {
   HistoryPageResponse,
   NetworkStatusData,
   PredictionSummaryData,
+  PublicHomeData,
   PumpConfigResponse,
   PumpStatusData,
   SafetyCapabilitiesData,
@@ -27,6 +28,7 @@ import {
   deviceConfig,
   networkStatus,
   predictionSummary,
+  publicHome,
   pumpConfig,
   pumpStatus,
   safetyCapabilities,
@@ -73,17 +75,27 @@ export async function hydrateDashboardTelemetry(seedCharts = true): Promise<void
 
   inflightHydration = (async () => {
     try {
-      const jobs: Array<Promise<void>> = [];
+      const jobs: Array<Promise<void>> = [
+        safeFetch<PublicHomeData>('/api/v1/public/home', (d) => {
+          publicHome.value = d;
+        }),
+      ];
+
+      const signedIn = isAuthenticated.value;
 
       if (canViewPermission('DEVICE_READ')) {
         jobs.push(
-          safeFetch<DeviceConfigResponse>('/api/v1/config', (d) => {
-            deviceConfig.value = d;
-          }),
           safeFetch<SystemTimeData>('/api/v1/system/time', (d) => {
             systemTime.value = d;
           }),
         );
+        if (signedIn) {
+          jobs.push(
+            safeFetch<DeviceConfigResponse>('/api/v1/config', (d) => {
+              deviceConfig.value = d;
+            }),
+          );
+        }
       }
       if (canViewPermission('SENSOR_READ')) {
         jobs.push(
@@ -97,10 +109,14 @@ export async function hydrateDashboardTelemetry(seedCharts = true): Promise<void
           safeFetch<PumpStatusData>('/api/v1/pump/status', (d) => {
             pumpStatus.value = d;
           }),
-          safeFetch<PumpConfigResponse>('/api/v1/pump/config', (d) => {
-            pumpConfig.value = d;
-          }),
         );
+        if (signedIn) {
+          jobs.push(
+            safeFetch<PumpConfigResponse>('/api/v1/pump/config', (d) => {
+              pumpConfig.value = d;
+            }),
+          );
+        }
       }
       if (canViewPermission('SAFETY_READ')) {
         jobs.push(
@@ -110,11 +126,15 @@ export async function hydrateDashboardTelemetry(seedCharts = true): Promise<void
           safeFetch<SafetyCapabilitiesData>('/api/v1/safety/capabilities', (d) => {
             safetyCapabilities.value = d;
           }),
-          safeFetch<{ active?: FaultSummaryItem[]; faults?: FaultSummaryItem[] }>('/api/v1/faults', (d) => {
-            const list = Array.isArray(d.active) ? d.active : Array.isArray(d.faults) ? d.faults : [];
-            activeFaults.value = list;
-          }),
         );
+        if (signedIn) {
+          jobs.push(
+            safeFetch<{ active?: FaultSummaryItem[]; faults?: FaultSummaryItem[] }>('/api/v1/faults', (d) => {
+              const list = Array.isArray(d.active) ? d.active : Array.isArray(d.faults) ? d.faults : [];
+              activeFaults.value = list;
+            }),
+          );
+        }
       }
       if (canViewPermission('PREDICTION_READ')) {
         jobs.push(
@@ -157,7 +177,7 @@ export async function hydrateDashboardTelemetry(seedCharts = true): Promise<void
       const activePrimary = sensorStatus.value?.primarySensor;
       const followUps: Array<Promise<void>> = [];
 
-      if (activePrimary && activePrimary !== 'NONE' && canViewPermission('SENSOR_READ')) {
+      if (activePrimary && activePrimary !== 'NONE' && signedIn && canViewPermission('SENSOR_READ')) {
         followUps.push(
           safeFetch<CalibrationSensorSummary>(`/api/v1/calibration/${activePrimary}`, (d) => {
             activeCalibration.value = d;
@@ -165,7 +185,7 @@ export async function hydrateDashboardTelemetry(seedCharts = true): Promise<void
         );
       }
 
-      if (seedCharts && canViewPermission('HISTORY_READ')) {
+      if (seedCharts && signedIn && canViewPermission('HISTORY_READ')) {
         if (activePrimary === 'FLOAT_SWITCH') {
           followUps.push(
             safeFetch<HistoryPageResponse<FloatTransitionHistoryItem>>(

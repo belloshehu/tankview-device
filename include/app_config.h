@@ -27,6 +27,10 @@ constexpr uint32_t DISPLAY_REFRESH_INTERVAL_MS    = 200UL;   // 1000 / 5 FPS
 constexpr uint32_t DISPLAY_RECOVERY_INTERVAL_MS   = 5000UL;  // Non-blocking retry interval
 constexpr uint8_t  DISPLAY_MAX_CONSECUTIVE_ERRORS = 3U;
 constexpr size_t   DISPLAY_MAX_SCREENS            = 8U;
+constexpr uint8_t  DISPLAY_CONTRAST_MIN           = 150U;
+constexpr uint8_t  DISPLAY_CONTRAST_MAX           = 235U;
+constexpr uint8_t  DISPLAY_DEFAULT_CONTRAST       = 200U;    // Preserves verified ST7567 contrast
+constexpr uint16_t DISPLAY_DEFAULT_TIMEOUT_SEC    = 0U;      // 0 = Always On (options: 0, 30, 60, 300)
 
 // Phase 2 hardware demonstration defaults (explicitly simulated, pump forced OFF)
 constexpr uint8_t  DEMO_SIMULATED_LEVEL_PCT = 68U;
@@ -209,15 +213,16 @@ constexpr uint32_t    TELE_INTERVAL_PREDICTION_MS     = 5000UL;
 constexpr uint32_t    TELE_INTERVAL_NETWORK_MS        = 5000UL;
 constexpr uint32_t    TELE_INTERVAL_DIAGNOSTICS_MS    = 15000UL;
 
-// Phase 10 Local Offline-First Authentication, RBAC, Sessions, CSRF, Recovery & TLS bounds
+// Phase 10 / 18.1 Local Offline-First Authentication, RBAC, Sessions, CSRF, Recovery & TLS bounds
 #if TANKVIEW_PROD_BUILD
-constexpr size_t      AUTH_MAX_USERS                  = 2U;      // Phase 18 production bound: 1 Admin + 1 Operator/Service
+constexpr size_t      AUTH_MAX_USERS                  = 1U;      // Phase 18.1 single-admin domestic model
 constexpr size_t      AUTH_MAX_SESSIONS               = 3U;      // Phase 18 production bound (0 B PSRAM)
+constexpr size_t      AUTH_MIN_PASSWORD_LEN           = 8U;      // Phase 18.1 domestic min length (8-64 chars)
 #else
 constexpr size_t      AUTH_MAX_USERS                  = 8U;
 constexpr size_t      AUTH_MAX_SESSIONS               = 8U;
-#endif
 constexpr size_t      AUTH_MIN_PASSWORD_LEN           = 15U;
+#endif
 constexpr size_t      AUTH_MAX_PASSWORD_LEN           = 64U;
 constexpr size_t      AUTH_SALT_BYTES                 = 16U;      // 128-bit CSPRNG salt
 constexpr size_t      AUTH_HASH_BYTES                 = 32U;      // 256-bit PBKDF2-HMAC-SHA256
@@ -237,6 +242,8 @@ constexpr uint32_t    AUTH_LOGIN_BASE_COOLDOWN_SEC    = 15UL;
 constexpr uint32_t    AUTH_LOGIN_MAX_COOLDOWN_SEC     = 300UL;    // No permanent remote lockout
 #if TANKVIEW_PROD_BUILD
 constexpr size_t      AUTH_AUDIT_CAPACITY             = 16U;     // Phase 18 production bound (saves ~1.6 KiB .bss)
+#elif defined(ARDUINO)
+constexpr size_t      AUTH_AUDIT_CAPACITY             = 24U;     // Fits ESP32 static .dram0.bss headroom
 #else
 constexpr size_t      AUTH_AUDIT_CAPACITY             = 32U;
 #endif

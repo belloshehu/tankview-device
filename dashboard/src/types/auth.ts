@@ -48,6 +48,8 @@ export type AuthLifecycleState =
 
 export interface AuthStatusResponse {
   authenticationEnforced: boolean;
+  singleAdminMode?: boolean;
+  factoryDefaultActive?: boolean;
   initialSetupCompleted: boolean;
   credentialStoreCorrupted: boolean;
   transportSecurityMode: TransportSecurityMode;
@@ -61,6 +63,8 @@ export interface AuthStatusResponse {
 export interface SetupStatusResponse {
   setupRequired: boolean;
   setupCompleted: boolean;
+  singleAdminMode?: boolean;
+  factoryDefaultActive?: boolean;
   recoveryRequired: boolean;
   physicalAuthActive: boolean;
   physicalAuthRemainingSec: number;
@@ -72,12 +76,13 @@ export interface AuthUserProfile {
   username: string;
   displayName?: string;
   role: UserRole;
-  status?: 'ACTIVE' | 'DISABLED' | 'EXPIRED';
+  status?: 'ACTIVE' | 'DISABLED' | 'EXPIRED' | 'FACTORY_TEMP';
+  mustChangePassword?: boolean;
   permissions: Permission[];
 }
 
 export interface LoginRequest {
-  username: string;
+  username?: string;
   password: string;
   authMode?: 'cookie' | 'bearer';
 }
@@ -88,6 +93,7 @@ export interface LoginResponse {
   role: UserRole;
   sessionId: string;
   csrfToken: string;
+  mustChangePassword?: boolean;
   idleTimeoutSec: number;
   absoluteTimeoutSec: number;
   permissions: Permission[];
@@ -129,6 +135,7 @@ export interface AuthSessionResponse {
   sessionId: string;
   role: UserRole;
   authMethod: 'COOKIE' | 'BEARER';
+  mustChangePassword?: boolean;
   credentialRevision: number;
 }
 

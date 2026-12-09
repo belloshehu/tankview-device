@@ -32,6 +32,9 @@ class FirmwareUpdateManager;
 namespace storage {
 class FactoryResetManager;
 }
+namespace display {
+class DisplayManager;
+}
 namespace ui {
 
 enum class MenuView : uint8_t {
@@ -80,7 +83,9 @@ enum class MenuView : uint8_t {
     MAINTENANCE_STATUS,
     // Phase 17 Firmware Update & Restricted Recovery views (Section 33)
     FIRMWARE_STATUS,
-    RECOVERY_MODE
+    RECOVERY_MODE,
+    // Phase 18.1 Domestic Display settings view (contrast & sleep timeout)
+    DISPLAY_SETTINGS
 };
 
 enum class PendingConfirmAction : uint8_t {
@@ -152,6 +157,11 @@ public:
                                         storage::FactoryResetManager* factoryReset = nullptr) {
         firmwareUpdate_ = fwUpdate;
         factoryReset_   = factoryReset;
+        dirty_          = true;
+    }
+
+    void attachDisplayManager(display::DisplayManager* displayManager) {
+        displayManager_ = displayManager;
         dirty_          = true;
     }
 
@@ -227,6 +237,7 @@ private:
     maintenance::PredictiveMaintenanceEngine* maintenanceEngine_;
     ota::FirmwareUpdateManager*         firmwareUpdate_;
     storage::FactoryResetManager*       factoryReset_;
+    display::DisplayManager*            displayManager_;
 
     MenuView             view_;
     MenuView             returnView_;

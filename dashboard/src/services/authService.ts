@@ -114,7 +114,7 @@ export async function initializeApplication(): Promise<void> {
       return;
     }
 
-    if (sStatus.setupRequired || !aStatus.initialSetupCompleted) {
+    if ((sStatus.setupRequired || !aStatus.initialSetupCompleted) && !aStatus.singleAdminMode) {
       clearAuthSession('SETUP_REQUIRED');
       await hydrateDashboardTelemetry(true);
       websocketService.connect();
@@ -130,7 +130,11 @@ export async function initializeApplication(): Promise<void> {
           apiRequest<AuthUserProfile>('/api/v1/auth/me', { skipAuthHooks: true }),
           apiRequest<CsrfResponse>('/api/v1/auth/csrf', { skipAuthHooks: true }),
         ]);
-        setAuthenticatedSession(me, session.sessionId, csrf.csrfToken);
+        setAuthenticatedSession(
+          { ...me, mustChangePassword: Boolean(me.mustChangePassword ?? session.mustChangePassword) },
+          session.sessionId,
+          csrf.csrfToken,
+        );
         await hydrateDashboardTelemetry(true);
         websocketService.connect();
         return;
@@ -172,15 +176,16 @@ export async function refreshSetupStatus(): Promise<SetupStatusResponse | null> 
 export async function loginWithPassword(
   username: string,
   password: string,
-): Promise<{ ok: boolean; error?: string; retryAfterSec?: number | null }> {
+): Promise<{ ok: boolean; mustChangePassword?: boolean; error?: string; retryAfterSec?: number | null }> {
   ensureHooks();
   authState.value = 'AUTHENTICATING';
   authError.value = null;
 
   try {
+    const trimmedUser = username.trim() || 'admin';
     const res = await apiRequest<LoginResponse>('/api/v1/auth/login', {
       method: 'POST',
-      body: { username: username.trim(), password, authMode: 'cookie' },
+      body: { username: trimmedUser, password, authMode: 'cookie' },
       skipAuthHooks: true,
     });
 
@@ -188,13 +193,22 @@ export async function loginWithPassword(
       userId: res.userId,
       username: res.username,
       role: res.role,
+      mustChangePassword: Boolean(res.mustChangePassword),
       permissions: res.permissions,
     };
     setAuthenticatedSession(profile, res.sessionId, res.csrfToken);
-    await hydrateDashboardTelemetry(true);
-    websocketService.connect();
-    pushToast('Signed in', 'success', `Welcome, ${res.username} (${res.role})`);
-    return { ok: true };
+    if (!profile.mustChangePassword) {
+      await hydrateDashboardTelemetry(true);
+      websocketService.connect();
+      pushToast('Administrator unlocked', 'success', 'You can now adjust pump controls and settings.');
+    } else {
+      pushToast(
+        'Password change required',
+        'warning',
+        'Set a personal administrator password before changing settings or controlling the pump.',
+      );
+    }
+    return { ok: true, mustChangePassword: Boolean(res.mustChangePassword) };
   } catch (err) {
     if (isApiClientError(err)) {
       if (err.appError.category === 'TRANSPORT_RESTRICTED') {
@@ -264,6 +278,52 @@ export async function completePasswordRecovery(
     return { ok: true, data: res };
   } catch (err) {
     const msg = isApiClientError(err) ? err.appError.userMessage : 'Password recovery failed.';
+    return { ok: false, error: msg };
+  }
+}
+
+export async function changeOwnPassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<{ ok: boolean; error?: string }> {
+  ensureHooks();
+  try {
+    const res = await apiRequest<{
+      passwordChanged: boolean;
+      mustChangePassword?: boolean;
+      sessionId: string;
+      csrfToken: string;
+    }>('/api/v1/auth/password/change', {
+      method: 'POST',
+      body: { currentPassword, newPassword },
+    });
+    const me = await apiRequest<AuthUserProfile>('/api/v1/auth/me', { skipAuthHooks: true });
+    setAuthenticatedSession(
+      { ...me, mustChangePassword: false },
+      res.sessionId,
+      res.csrfToken,
+    );
+    if (authStatus.value) {
+      authStatus.value = {
+        ...authStatus.value,
+        initialSetupCompleted: true,
+        factoryDefaultActive: false,
+      };
+    }
+    if (setupStatus.value) {
+      setupStatus.value = {
+        ...setupStatus.value,
+        setupRequired: false,
+        setupCompleted: true,
+        factoryDefaultActive: false,
+      };
+    }
+    await hydrateDashboardTelemetry(true);
+    websocketService.connect();
+    pushToast('Password updated', 'success', 'Your new administrator password is now active.');
+    return { ok: true };
+  } catch (err) {
+    const msg = isApiClientError(err) ? err.appError.userMessage : 'Unable to update password.';
     return { ok: false, error: msg };
   }
 }

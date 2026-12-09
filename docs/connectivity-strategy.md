@@ -46,5 +46,10 @@ Physical bench testing on `TV-035DEC` (`0 B` PSRAM) established a decisive hardw
 - **Zero Control Interruption**: Switching profiles never bypasses `SafetyManager` or auto-starts `PumpController`; Core 1 `ControlSafetyTask` runs uninterrupted.
 
 ## 4. Production Profile Selection Guidance
-- **`esp32dev_prod_wifi` (`ENABLE_BLE=0`)**: Recommended primary commercial release candidate for Wi-Fi-first deployments — excludes `NimBLE-Arduino`, `lib/Ble`, and BT controller blobs (`1,304.94 KiB` `.bin` = `78.42%` of `app0`, **`359.06 KiB` free**, `96,252 B` static DRAM = `29.4%`).
-- **`esp32dev_prod_connected` (`ENABLE_BLE=1`)**: Recommended when field smartphone BLE commissioning is required, using the mutually exclusive `LOCAL_WEB` / `MOBILE` boot-mode policy.
+- **`esp32dev_prod_wifi` (`ENABLE_BLE=0`)**: Recommended primary commercial release candidate for Wi-Fi-first domestic deployments — excludes `NimBLE-Arduino`, `lib/Ble`, and BT controller blobs (`1,340,665 B` = `78.68%` of `app0`, **`354.76 KiB` free**, `96,748 B` static DRAM = `29.53%`).
+- **`esp32dev_prod_connected` (`ENABLE_BLE=1`)**: Recommended when field smartphone BLE commissioning is required, using the mutually exclusive `LOCAL_WEB` / `MOBILE` boot-mode policy (`1,607,421 B` = `94.34%` of `app0`, `111,464 B` static DRAM = `34.02%`).
+
+## 5. Phase 18.1 Domestic Direct-Connect Flow
+- Factory-default devices boot directly into password-protected **Standalone AP** (`TankView-<ID>` @ `https://192.168.4.1`) with a unique per-device 10-character CSPRNG WPA2 passphrase shown only on the GLCD / printed label.
+- Opening `https://192.168.4.1` loads the **Public Home** dashboard immediately with zero login wall.
+- The optional **6-Step Guided Setup Wizard** (`/wizard`) lets homeowners optionally connect to their home Wi-Fi router in Step 6 or skip straight to Standalone Direct Wi-Fi — no router or internet connection is ever required.

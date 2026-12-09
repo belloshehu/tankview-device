@@ -48,7 +48,7 @@ describe('Phase 12 PumpVisualization, WaterFlowPipe, bounded PumpControlPanel & 
     expect(screen.getByText(/Commanded filling \(physical flow unverified\)/i)).toBeTruthy();
   });
 
-  it('requires deliberate confirmation for bounded manual start and keeps PREDICTIVE mode disabled', async () => {
+  it('requires deliberate confirmation for bounded manual start and exposes strictly 3 domestic operation modes', async () => {
     render(
       <PumpControlPanel
         pump={pumpStatus.value}
@@ -59,8 +59,10 @@ describe('Phase 12 PumpVisualization, WaterFlowPipe, bounded PumpControlPanel & 
       />,
     );
 
-    const predOption = screen.getByRole('option', { name: /PREDICTIVE/i }) as HTMLOptionElement;
-    expect(predOption.disabled).toBe(true);
+    const options = screen.getAllByRole('option').map((el) => el.textContent);
+    expect(options).toEqual(['Automatic', 'Manual', 'Off']);
+    expect(screen.queryByRole('option', { name: /PREDICTIVE/i })).toBeNull();
+    expect(screen.queryByRole('option', { name: /SERVICE/i })).toBeNull();
 
     // Click Request Manual Start -> opens confirmation dialog (does NOT immediately submit)
     fireEvent.click(screen.getByRole('button', { name: /Request Manual Start/i }));
