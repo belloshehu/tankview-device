@@ -247,6 +247,31 @@ UserOpStatus UserManager::createUser(const char* username, const char* displayNa
     return UserOpStatus::UOP_OK;
 }
 
+UserOpStatus UserManager::updateUsername(uint32_t userId, const char* newUsername) {
+    if (newUsername == nullptr || !PasswordPolicy::validateUsername(newUsername)) {
+        return UserOpStatus::UOP_INVALID_USERNAME;
+    }
+    UserRecord* u = findMutableById(userId);
+    if (u == nullptr) {
+        return UserOpStatus::UOP_USER_NOT_FOUND;
+    }
+    for (size_t i = 0U; i < app_config::AUTH_MAX_USERS; ++i) {
+        if (reg_.users[i].inUse && reg_.users[i].userId != userId &&
+            usernameEqualsIgnoreCase(reg_.users[i].username, newUsername)) {
+            return UserOpStatus::UOP_DUPLICATE_USERNAME;
+        }
+    }
+    CredentialRegistry backup = reg_;
+    memset(u->username, 0, sizeof(u->username));
+    strncpy(u->username, newUsername, sizeof(u->username) - 1U);
+    ++u->credentialRevision;
+    if (store_.save(reg_) != storage::StorageResult::SUCCESS) {
+        reg_ = backup;
+        return UserOpStatus::UOP_STORAGE_ERROR;
+    }
+    return UserOpStatus::UOP_OK;
+}
+
 UserOpStatus UserManager::updateDisplayName(uint32_t userId, const char* displayName) {
     UserRecord* u = findMutableById(userId);
     if (u == nullptr) {

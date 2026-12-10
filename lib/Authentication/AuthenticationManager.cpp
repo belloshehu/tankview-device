@@ -19,6 +19,28 @@ AuthOutcome makeErrorOutcome(AuthResultCode code, const char* detail, uint32_t r
     return o;
 }
 
+#if ENABLE_SINGLE_ADMIN_MODE
+// Precomputed salted PBKDF2-HMAC-SHA256 (50,000 iterations) of temporary factory setup credential.
+// Zero plaintext credentials stored in firmware source, binary, or NVS (AGENTS.md Sec 3.4 Rule 17).
+PasswordHashRecord buildFactorySetupCredentialRecord() {
+    static const uint8_t kFactorySalt[app_config::AUTH_SALT_BYTES] = {
+        0x54, 0x56, 0x32, 0x46, 0x41, 0x43, 0x54, 0x4F,
+        0x52, 0x59, 0x53, 0x45, 0x54, 0x55, 0x50, 0x01};
+    static const uint8_t kFactoryHash[app_config::AUTH_HASH_BYTES] = {
+        0xF9, 0xE8, 0x60, 0x12, 0x92, 0x61, 0x45, 0xAE,
+        0x41, 0x01, 0xD5, 0x4B, 0xBF, 0x4F, 0x5E, 0x6D,
+        0x2D, 0xE3, 0x15, 0xEA, 0x4C, 0xC8, 0x4D, 0xFC,
+        0x93, 0xEA, 0x47, 0xCB, 0x6E, 0x5E, 0x5C, 0x1F};
+    PasswordHashRecord rec{};
+    rec.algorithm          = PasswordHashAlgorithm::ALG_PBKDF2_HMAC_SHA256;
+    rec.paramSchemaVersion = 1U;
+    rec.iterations         = 50000UL;
+    memcpy(rec.salt, kFactorySalt, sizeof(kFactorySalt));
+    memcpy(rec.hash, kFactoryHash, sizeof(kFactoryHash));
+    return rec;
+}
+#endif
+
 }  // namespace
 
 AuthenticationManager::AuthenticationManager(const hal::IClock& clock, PasswordHasher& hasher,
@@ -39,6 +61,8 @@ AuthenticationManager::AuthenticationManager(const hal::IClock& clock, PasswordH
       transport_(transportSecurity),
       timeSvc_(timeService),
       requirePhysForSetup_(true),
+      ownershipCleanupCb_(nullptr),
+      ownershipCleanupCtx_(nullptr),
       nextJobId_(1UL),
       workerBusy_(false),
       lastPbkdf2DurationMs_(0UL)
@@ -262,6 +286,131 @@ AuthOutcome AuthenticationManager::completeInitialSetup(const char* username,
     return out;
 }
 
+AuthOutcome AuthenticationManager::authenticateCredentialsForBle(
+    const char* username, const char* password, const char* peerId,
+    const char* existingSessionToRotate) {
+    if (!lock()) {
+        return makeErrorOutcome(AuthResultCode::AUTH_WORKER_BUSY, "auth_lock_timeout");
+    }
+    if (users_.isCorrupted()) {
+        unlock();
+        return makeErrorOutcome(AuthResultCode::AUTH_CREDENTIAL_STORAGE_ERROR,
+                                "credential_store_corrupted");
+    }
+    const char* ip = (peerId != nullptr) ? peerId : "ble";
+    if (!users_.isInitialSetupCompleted()) {
+#if ENABLE_SINGLE_ADMIN_MODE
+        const char* loginUser = (username != nullptr && username[0] != '\0') ? username : "admin";
+        if (password == nullptr || password[0] == '\0') {
+            unlock();
+            return makeErrorOutcome(AuthResultCode::AUTH_INVALID_CREDENTIALS, "invalid_credentials");
+        }
+        const LoginThrottleResult rl = rateLimiter_.checkAllowed(loginUser, ip);
+        if (!rl.allowed) {
+            audit_.recordEvent(SecurityAuditEventType::AUDIT_RATE_LIMITED, 0UL, ip, false,
+                               rl.scope);
+            unlock();
+            return makeErrorOutcome(AuthResultCode::AUTH_RATE_LIMITED, "login_rate_limited",
+                                    rl.retryAfterSec);
+        }
+        const bool userIsAdmin = (strcmp(loginUser, "admin") == 0);
+        const PasswordHashRecord factoryHash = buildFactorySetupCredentialRecord();
+        const hal::TimeMs t0 = clock_.millis();
+        const bool pwValid   = hasher_.verifyPassword(password, strlen(password), factoryHash);
+        lastPbkdf2DurationMs_ = static_cast<uint32_t>(clock_.millis() - t0);
+        if (!userIsAdmin || !pwValid) {
+            rateLimiter_.recordFailure(loginUser, ip);
+            audit_.recordEvent(SecurityAuditEventType::AUDIT_LOGIN_FAILED, 0UL, ip, false,
+                               "ble_factory_temp_login_failed");
+            unlock();
+            return makeErrorOutcome(AuthResultCode::AUTH_INVALID_CREDENTIALS, "invalid_credentials");
+        }
+        rateLimiter_.recordSuccess(loginUser, ip);
+        const SessionCreateResult scr = sessions_.createFactorySetupSession(
+            SessionAuthMethod::SESS_BEARER_API, ip, existingSessionToRotate);
+        if (!scr.ok) {
+            unlock();
+            return makeErrorOutcome(AuthResultCode::AUTH_CREDENTIAL_STORAGE_ERROR, scr.errorReason);
+        }
+        AuthOutcome out{};
+        out.ok                 = true;
+        out.code               = AuthResultCode::AUTH_OK;
+        out.httpStatus         = 200U;
+        out.userId             = 1UL;
+        out.role               = UserRole::UROLE_ADMINISTRATOR;
+        out.mustChangePassword = true;
+        out.detail             = "factory_password_change_required";
+        strncpy(out.username, "admin", sizeof(out.username) - 1U);
+        strncpy(out.sessionId, scr.sessionId, sizeof(out.sessionId) - 1U);
+        strncpy(out.rawTokenHex, scr.rawTokenHex, sizeof(out.rawTokenHex) - 1U);
+        strncpy(out.csrfTokenHex, scr.csrfTokenHex, sizeof(out.csrfTokenHex) - 1U);
+        audit_.recordEvent(SecurityAuditEventType::AUDIT_LOGIN_SUCCESS, 1UL, ip, true,
+                           "ble_factory_temp_session_started", true);
+        unlock();
+        return out;
+#else
+        unlock();
+        return makeErrorOutcome(AuthResultCode::AUTH_SETUP_REQUIRED, "initial_setup_required");
+#endif
+    }
+    if (username == nullptr || password == nullptr || username[0] == '\0' || password[0] == '\0') {
+        unlock();
+        return makeErrorOutcome(AuthResultCode::AUTH_INVALID_CREDENTIALS, "invalid_credentials");
+    }
+    const LoginThrottleResult rl = rateLimiter_.checkAllowed(username, ip);
+    if (!rl.allowed) {
+        audit_.recordEvent(SecurityAuditEventType::AUDIT_RATE_LIMITED, 0UL, ip, false, rl.scope);
+        AuthOutcome out = makeErrorOutcome(AuthResultCode::AUTH_RATE_LIMITED, "login_rate_limited",
+                                           rl.retryAfterSec);
+        unlock();
+        return out;
+    }
+
+    users_.refreshAccountExpirations(getCurrentEpochSec());
+    const UserRecord* user = users_.findByUsername(username);
+    const size_t pwLen     = strlen(password);
+    bool verified          = false;
+    const hal::TimeMs t0   = clock_.millis();
+    if (user != nullptr && user->status == AccountStatus::ACCT_ACTIVE) {
+        verified = hasher_.verifyPassword(password, pwLen, user->passwordHash);
+    } else {
+        performDummyPbkdf2Verify(password, pwLen);
+    }
+    lastPbkdf2DurationMs_ = static_cast<uint32_t>(clock_.millis() - t0);
+
+    if (!verified || user == nullptr) {
+        rateLimiter_.recordFailure(username, ip);
+        audit_.recordEvent(SecurityAuditEventType::AUDIT_LOGIN_FAILED,
+                           (user != nullptr) ? user->userId : 0UL, ip, false, "ble_login_failed");
+        unlock();
+        return makeErrorOutcome(AuthResultCode::AUTH_INVALID_CREDENTIALS, "invalid_credentials");
+    }
+
+    const SessionCreateResult scr = sessions_.createSession(
+        *user, SessionAuthMethod::SESS_BEARER_API, ip, existingSessionToRotate);
+    if (!scr.ok) {
+        unlock();
+        return makeErrorOutcome(AuthResultCode::AUTH_CREDENTIAL_STORAGE_ERROR, scr.errorReason);
+    }
+    rateLimiter_.recordSuccess(username, ip);
+    audit_.recordEvent(SecurityAuditEventType::AUDIT_LOGIN_SUCCESS, user->userId, ip, true,
+                       "ble_login_ok");
+
+    AuthOutcome out{};
+    out.ok         = true;
+    out.code       = AuthResultCode::AUTH_OK;
+    out.httpStatus = 200U;
+    out.userId     = user->userId;
+    out.role       = user->role;
+    out.detail     = "login_ok";
+    strncpy(out.username, user->username, sizeof(out.username) - 1U);
+    strncpy(out.sessionId, scr.sessionId, sizeof(out.sessionId) - 1U);
+    strncpy(out.rawTokenHex, scr.rawTokenHex, sizeof(out.rawTokenHex) - 1U);
+    strncpy(out.csrfTokenHex, scr.csrfTokenHex, sizeof(out.csrfTokenHex) - 1U);
+    unlock();
+    return out;
+}
+
 AuthOutcome AuthenticationManager::authenticateCredentials(const char* username,
                                                            const char* password,
                                                            SessionAuthMethod method,
@@ -281,8 +430,59 @@ AuthOutcome AuthenticationManager::authenticateCredentials(const char* username,
                                 "credential_store_corrupted");
     }
     if (!users_.isInitialSetupCompleted()) {
+#if ENABLE_SINGLE_ADMIN_MODE
+        const char* loginUser = (username != nullptr && username[0] != '\0') ? username : "admin";
+        if (password == nullptr || password[0] == '\0') {
+            unlock();
+            return makeErrorOutcome(AuthResultCode::AUTH_INVALID_CREDENTIALS, "invalid_credentials");
+        }
+        const LoginThrottleResult rl = rateLimiter_.checkAllowed(loginUser, clientIp);
+        if (!rl.allowed) {
+            audit_.recordEvent(SecurityAuditEventType::AUDIT_RATE_LIMITED, 0UL, "login", false,
+                               rl.scope);
+            unlock();
+            return makeErrorOutcome(AuthResultCode::AUTH_RATE_LIMITED, "login_rate_limited",
+                                    rl.retryAfterSec);
+        }
+        const bool userIsAdmin = (strcmp(loginUser, "admin") == 0);
+        const PasswordHashRecord factoryHash = buildFactorySetupCredentialRecord();
+        const hal::TimeMs t0 = clock_.millis();
+        const bool pwValid   = hasher_.verifyPassword(password, strlen(password), factoryHash);
+        lastPbkdf2DurationMs_ = static_cast<uint32_t>(clock_.millis() - t0);
+        if (!userIsAdmin || !pwValid) {
+            rateLimiter_.recordFailure(loginUser, clientIp);
+            audit_.recordEvent(SecurityAuditEventType::AUDIT_LOGIN_FAILED, 0UL, "login", false,
+                               "factory_temp_login_failed");
+            unlock();
+            return makeErrorOutcome(AuthResultCode::AUTH_INVALID_CREDENTIALS, "invalid_credentials");
+        }
+        rateLimiter_.recordSuccess(loginUser, clientIp);
+        const SessionCreateResult scr =
+            sessions_.createFactorySetupSession(method, clientIp, existingSessionToRotate);
+        if (!scr.ok) {
+            unlock();
+            return makeErrorOutcome(AuthResultCode::AUTH_CREDENTIAL_STORAGE_ERROR, scr.errorReason);
+        }
+        AuthOutcome out{};
+        out.ok                 = true;
+        out.code               = AuthResultCode::AUTH_OK;
+        out.httpStatus         = 200U;
+        out.userId             = 1UL;
+        out.role               = UserRole::UROLE_ADMINISTRATOR;
+        out.mustChangePassword = true;
+        out.detail             = "factory_password_change_required";
+        strncpy(out.username, "admin", sizeof(out.username) - 1U);
+        strncpy(out.sessionId, scr.sessionId, sizeof(out.sessionId) - 1U);
+        strncpy(out.rawTokenHex, scr.rawTokenHex, sizeof(out.rawTokenHex) - 1U);
+        strncpy(out.csrfTokenHex, scr.csrfTokenHex, sizeof(out.csrfTokenHex) - 1U);
+        audit_.recordEvent(SecurityAuditEventType::AUDIT_LOGIN_SUCCESS, 1UL, "login", true,
+                           "factory_temp_session_started", true);
+        unlock();
+        return out;
+#else
         unlock();
         return makeErrorOutcome(AuthResultCode::AUTH_SETUP_REQUIRED, "initial_setup_required");
+#endif
     }
     if (username == nullptr || password == nullptr || username[0] == '\0' || password[0] == '\0') {
         unlock();
@@ -394,14 +594,86 @@ AuthOutcome AuthenticationManager::changeOwnPassword(uint32_t userId, const char
     if (!lock()) {
         return makeErrorOutcome(AuthResultCode::AUTH_WORKER_BUSY, "auth_lock_timeout");
     }
+    if (currentPassword == nullptr || newPassword == nullptr) {
+        unlock();
+        return makeErrorOutcome(AuthResultCode::AUTH_INVALID_INPUT, "missing_password");
+    }
+
+#if ENABLE_SINGLE_ADMIN_MODE
+    // Phase 18.1: First-time password change from restricted temporary factory session
+    if (!users_.isInitialSetupCompleted()) {
+        const SessionValidationResult svr = sessions_.validateSessionId(currentSessionId, false);
+        if (!svr.valid || !svr.session.mustChangePassword) {
+            unlock();
+            return makeErrorOutcome(AuthResultCode::AUTH_SETUP_REQUIRED, "initial_setup_required");
+        }
+        const PasswordHashRecord factoryHash = buildFactorySetupCredentialRecord();
+        const hal::TimeMs t0 = clock_.millis();
+        const bool curOk     = hasher_.verifyPassword(currentPassword, strlen(currentPassword),
+                                                      factoryHash);
+        lastPbkdf2DurationMs_ = static_cast<uint32_t>(clock_.millis() - t0);
+        if (!curOk) {
+            audit_.recordEvent(SecurityAuditEventType::AUDIT_PASSWORD_CHANGED, 1UL, "rest", false,
+                               "factory_current_password_mismatch");
+            unlock();
+            return makeErrorOutcome(AuthResultCode::AUTH_INVALID_CREDENTIALS,
+                                    "current_password_incorrect");
+        }
+        const size_t newLen = strlen(newPassword);
+        const PasswordPolicyError pe =
+            PasswordPolicy::validate(newPassword, newLen, "admin", deviceId_);
+        if (pe != PasswordPolicyError::PWD_OK) {
+            unlock();
+            return makeErrorOutcome(AuthResultCode::AUTH_WEAK_PASSWORD,
+                                    passwordPolicyErrorToStr(pe));
+        }
+        PasswordHashRecord newHash{};
+        const hal::TimeMs t1  = clock_.millis();
+        const bool hashed     = hasher_.hashPassword(newPassword, newLen, newHash);
+        lastPbkdf2DurationMs_ = static_cast<uint32_t>(clock_.millis() - t1);
+        if (!hashed) {
+            unlock();
+            return makeErrorOutcome(AuthResultCode::AUTH_CREDENTIAL_STORAGE_ERROR, "hash_failed");
+        }
+        uint32_t adminId       = 0UL;
+        const UserOpStatus ust = users_.createInitialAdmin(
+            "admin", "Administrator", newHash, getBootId(), getCurrentEpochSec(), adminId);
+        CryptoRng::secureZero(&newHash, sizeof(newHash));
+        if (ust != UserOpStatus::UOP_OK) {
+            unlock();
+            return makeErrorOutcome(mapUserOpError(ust), "initial_admin_persist_failed");
+        }
+        // Revoke all temporary factory sessions and mint a full Administrator session!
+        (void)sessions_.revokeAllSessions();
+        const UserRecord* admin = users_.findById(adminId);
+        AuthOutcome out{};
+        out.ok                 = true;
+        out.code               = AuthResultCode::AUTH_OK;
+        out.httpStatus         = 200U;
+        out.userId             = adminId;
+        out.role               = UserRole::UROLE_ADMINISTRATOR;
+        out.mustChangePassword = false;
+        out.detail             = "initial_admin_password_configured";
+        if (admin != nullptr) {
+            strncpy(out.username, admin->username, sizeof(out.username) - 1U);
+            const SessionCreateResult scr = sessions_.createSession(*admin, method, clientIp);
+            if (scr.ok) {
+                strncpy(out.sessionId, scr.sessionId, sizeof(out.sessionId) - 1U);
+                strncpy(out.rawTokenHex, scr.rawTokenHex, sizeof(out.rawTokenHex) - 1U);
+                strncpy(out.csrfTokenHex, scr.csrfTokenHex, sizeof(out.csrfTokenHex) - 1U);
+            }
+        }
+        audit_.recordEvent(SecurityAuditEventType::AUDIT_INITIAL_ADMIN_SETUP, adminId, "rest", true,
+                           "domestic_admin_password_set", true);
+        unlock();
+        return out;
+    }
+#endif
+
     const UserRecord* user = users_.findById(userId);
     if (user == nullptr) {
         unlock();
         return makeErrorOutcome(AuthResultCode::AUTH_USER_NOT_FOUND, "user_not_found");
-    }
-    if (currentPassword == nullptr || newPassword == nullptr) {
-        unlock();
-        return makeErrorOutcome(AuthResultCode::AUTH_INVALID_INPUT, "missing_password");
     }
 
     const hal::TimeMs t0 = clock_.millis();
@@ -850,8 +1122,11 @@ AuthOutcome AuthenticationManager::transferOwnership(const char* physicalChallen
         ust = users_.resetPrimaryAdminPasswordForRecovery(newAdminUsername, newHash, getBootId(),
                                                           getCurrentEpochSec(), ownerId);
     } else {
-        ust     = users_.updatePasswordHash(keepAdminId, newHash);
+        ust     = users_.updateUsername(keepAdminId, newAdminUsername);
         ownerId = keepAdminId;
+        if (ust == UserOpStatus::UOP_OK) {
+            ust = users_.updatePasswordHash(keepAdminId, newHash);
+        }
         if (ust == UserOpStatus::UOP_OK && newDisplayName != nullptr && newDisplayName[0] != '\0') {
             (void)users_.updateDisplayName(keepAdminId, newDisplayName);
         }
@@ -860,6 +1135,10 @@ AuthOutcome AuthenticationManager::transferOwnership(const char* physicalChallen
     if (ust != UserOpStatus::UOP_OK) {
         unlock();
         return makeErrorOutcome(mapUserOpError(ust), "ownership_transfer_failed");
+    }
+
+    if (ownershipCleanupCb_ != nullptr) {
+        ownershipCleanupCb_(ownershipCleanupCtx_);
     }
 
     rateLimiter_.reset();
@@ -873,6 +1152,7 @@ AuthOutcome AuthenticationManager::transferOwnership(const char* physicalChallen
     out.userId     = ownerId;
     out.role       = UserRole::UROLE_ADMINISTRATOR;
     out.detail     = "ownership_transferred";
+    strncpy(out.username, newAdminUsername, sizeof(out.username) - 1U);
     unlock();
     return out;
 }
@@ -1041,6 +1321,10 @@ SessionValidationResult AuthenticationManager::consumeWsTicket(const char* ticke
 SecurityTelemetrySnapshot AuthenticationManager::getTelemetrySnapshot() const {
     SecurityTelemetrySnapshot snap{};
     snap.initialSetupCompleted           = users_.isInitialSetupCompleted();
+    snap.singleAdminMode                 = (ENABLE_SINGLE_ADMIN_MODE != 0);
+    snap.factoryDefaultActive            = (ENABLE_SINGLE_ADMIN_MODE != 0) &&
+                                           !users_.isInitialSetupCompleted() &&
+                                           !users_.isCorrupted();
     snap.credentialStoreCorrupted        = users_.isCorrupted();
     snap.nvsEncryptionActive             = CredentialStore::isNvsEncryptionActive();
     const TransportSecurityStatus tst    = transport_.getStatus();
@@ -1177,11 +1461,14 @@ security::AuthContext LocalAuthProvider::authenticate(const security::RequestIde
     ctx.userId             = vr.session.userId;
     ctx.credentialRevision = vr.session.credentialRevision;
     ctx.cookieAuth         = usedCookie;
+    ctx.mustChangePassword = vr.session.mustChangePassword;
     strncpy(ctx.sessionId, vr.session.sessionId, sizeof(ctx.sessionId) - 1U);
 
     const UserRecord* u = authMgr_.getUserManager().findById(vr.session.userId);
     if (u != nullptr) {
         strncpy(ctx.principalId, u->username, sizeof(ctx.principalId) - 1U);
+    } else if (vr.session.mustChangePassword) {
+        strncpy(ctx.principalId, "admin", sizeof(ctx.principalId) - 1U);
     }
 
     // Cookie-authenticated browser mutations MUST pass session-bound CSRF + Origin verification!

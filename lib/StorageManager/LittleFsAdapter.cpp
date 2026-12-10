@@ -11,13 +11,14 @@ namespace storage {
 LittleFsAdapter::LittleFsAdapter(const char* mountPoint, const char* partitionLabel)
     : mountPoint_(mountPoint),
       partitionLabel_(partitionLabel),
+      fs_(),
       mounted_(false),
       writeCount_(0U),
       bytesWritten_(0U) {}
 
 StorageResult LittleFsAdapter::mount() {
     // STRICT INVARIANT: formatOnFail = false! Never silently erase user history on mount failure.
-    if (!LittleFS.begin(false /* formatOnFail */, mountPoint_, 10U, partitionLabel_)) {
+    if (!fs_.begin(false /* formatOnFail */, mountPoint_, 10U, partitionLabel_)) {
         mounted_ = false;
         return StorageResult::RECOVERY_REQUIRED;
     }
@@ -27,17 +28,17 @@ StorageResult LittleFsAdapter::mount() {
 
 void LittleFsAdapter::unmount() {
     if (mounted_) {
-        LittleFS.end();
+        fs_.end();
         mounted_ = false;
     }
 }
 
 uint32_t LittleFsAdapter::totalBytes() const {
-    return mounted_ ? static_cast<uint32_t>(LittleFS.totalBytes()) : 0UL;
+    return mounted_ ? static_cast<uint32_t>(fs_.totalBytes()) : 0UL;
 }
 
 uint32_t LittleFsAdapter::usedBytes() const {
-    return mounted_ ? static_cast<uint32_t>(LittleFS.usedBytes()) : 0UL;
+    return mounted_ ? static_cast<uint32_t>(fs_.usedBytes()) : 0UL;
 }
 
 StorageResult LittleFsAdapter::ensureDir(const char* path) {
@@ -47,10 +48,10 @@ StorageResult LittleFsAdapter::ensureDir(const char* path) {
     if (path == nullptr || path[0] != '/') {
         return StorageResult::INVALID_DATA;
     }
-    if (LittleFS.exists(path)) {
+    if (fs_.exists(path)) {
         return StorageResult::SUCCESS;
     }
-    return LittleFS.mkdir(path) ? StorageResult::SUCCESS : StorageResult::WRITE_FAILED;
+    return fs_.mkdir(path) ? StorageResult::SUCCESS : StorageResult::WRITE_FAILED;
 }
 
 StorageResult LittleFsAdapter::appendBytes(const char* path, const uint8_t* data, size_t len) {
@@ -63,7 +64,7 @@ StorageResult LittleFsAdapter::appendBytes(const char* path, const uint8_t* data
     if (freeBytes() < len + 4096UL) {
         return StorageResult::STORAGE_FULL;
     }
-    File f = LittleFS.open(path, FILE_APPEND);
+    File f = fs_.open(path, FILE_APPEND);
     if (!f) {
         return StorageResult::WRITE_FAILED;
     }
@@ -85,7 +86,7 @@ StorageResult LittleFsAdapter::writeFile(const char* path, const uint8_t* data, 
     if (path == nullptr || (len > 0U && data == nullptr)) {
         return StorageResult::INVALID_DATA;
     }
-    File f = LittleFS.open(path, FILE_WRITE);
+    File f = fs_.open(path, FILE_WRITE);
     if (!f) {
         return StorageResult::WRITE_FAILED;
     }
@@ -109,10 +110,10 @@ StorageResult LittleFsAdapter::readSlice(const char* path, size_t offset, uint8_
     if (path == nullptr || outBuf == nullptr) {
         return StorageResult::INVALID_DATA;
     }
-    if (!LittleFS.exists(path)) {
+    if (!fs_.exists(path)) {
         return StorageResult::NOT_FOUND;
     }
-    File f = LittleFS.open(path, FILE_READ);
+    File f = fs_.open(path, FILE_READ);
     if (!f) {
         return StorageResult::READ_FAILED;
     }
@@ -134,7 +135,7 @@ StorageResult LittleFsAdapter::streamFile(
     if (path == nullptr || chunkBuf == nullptr || chunkCap == 0U || onChunk == nullptr) {
         return StorageResult::INVALID_DATA;
     }
-    File f = LittleFS.open(path, FILE_READ);
+    File f = fs_.open(path, FILE_READ);
     if (!f) {
         return StorageResult::NOT_FOUND;
     }
@@ -156,7 +157,7 @@ StorageResult LittleFsAdapter::truncateFile(const char* path, size_t newSize) {
     if (!mounted_) {
         return StorageResult::NOT_INITIALIZED;
     }
-    if (!LittleFS.exists(path)) {
+    if (!fs_.exists(path)) {
         return StorageResult::NOT_FOUND;
     }
     const size_t cur = fileSize(path);
@@ -169,8 +170,8 @@ StorageResult LittleFsAdapter::truncateFile(const char* path, size_t newSize) {
 
     // Rewrite clean prefix via temp file (bounded chunks, zero heap churn)
     const char* tmpPath = "/history/_trunc.tmp";
-    File src            = LittleFS.open(path, FILE_READ);
-    File dst            = LittleFS.open(tmpPath, FILE_WRITE);
+    File src            = fs_.open(path, FILE_READ);
+    File dst            = fs_.open(tmpPath, FILE_WRITE);
     if (!src || !dst) {
         if (src) {
             src.close();
@@ -191,7 +192,7 @@ StorageResult LittleFsAdapter::truncateFile(const char* path, size_t newSize) {
         if (dst.write(buf, r) != r) {
             src.close();
             dst.close();
-            LittleFS.remove(tmpPath);
+            fs_.remove(tmpPath);
             return StorageResult::WRITE_FAILED;
         }
         remaining -= r;
@@ -199,42 +200,42 @@ StorageResult LittleFsAdapter::truncateFile(const char* path, size_t newSize) {
     src.close();
     dst.flush();
     dst.close();
-    LittleFS.remove(path);
-    return LittleFS.rename(tmpPath, path) ? StorageResult::SUCCESS : StorageResult::WRITE_FAILED;
+    fs_.remove(path);
+    return fs_.rename(tmpPath, path) ? StorageResult::SUCCESS : StorageResult::WRITE_FAILED;
 }
 
 StorageResult LittleFsAdapter::removeFile(const char* path) {
     if (!mounted_) {
         return StorageResult::NOT_INITIALIZED;
     }
-    if (!LittleFS.exists(path)) {
+    if (!fs_.exists(path)) {
         return StorageResult::NOT_FOUND;
     }
-    return LittleFS.remove(path) ? StorageResult::SUCCESS : StorageResult::WRITE_FAILED;
+    return fs_.remove(path) ? StorageResult::SUCCESS : StorageResult::WRITE_FAILED;
 }
 
 StorageResult LittleFsAdapter::renameFile(const char* fromPath, const char* toPath) {
     if (!mounted_) {
         return StorageResult::NOT_INITIALIZED;
     }
-    if (!LittleFS.exists(fromPath)) {
+    if (!fs_.exists(fromPath)) {
         return StorageResult::NOT_FOUND;
     }
-    if (LittleFS.exists(toPath)) {
-        LittleFS.remove(toPath);
+    if (fs_.exists(toPath)) {
+        fs_.remove(toPath);
     }
-    return LittleFS.rename(fromPath, toPath) ? StorageResult::SUCCESS : StorageResult::WRITE_FAILED;
+    return fs_.rename(fromPath, toPath) ? StorageResult::SUCCESS : StorageResult::WRITE_FAILED;
 }
 
 bool LittleFsAdapter::fileExists(const char* path) const {
-    return mounted_ && path != nullptr && LittleFS.exists(path);
+    return mounted_ && path != nullptr && fs_.exists(path);
 }
 
 size_t LittleFsAdapter::fileSize(const char* path) const {
-    if (!mounted_ || path == nullptr || !LittleFS.exists(path)) {
+    if (!mounted_ || path == nullptr || !fs_.exists(path)) {
         return 0U;
     }
-    File f = LittleFS.open(path, FILE_READ);
+    File f = fs_.open(path, FILE_READ);
     if (!f) {
         return 0U;
     }

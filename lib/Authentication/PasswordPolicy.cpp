@@ -93,6 +93,9 @@ PasswordPolicyError PasswordPolicy::validate(const char* password, size_t len, c
 
     // Bounded list of known defaults / common weak passwords
     static const char* const kCommonWeak[] = {
+        "admin",              "password",          "12345678",         "123456789",
+        "1234567890",         "tankview",          "qwerty12",         "qwertyui",
+        "letmein1",           "changeme",          "pass1234",         "00000000",
         "password1234567",    "password12345678",  "123456789012345",  "1234567890123456",
         "tankview1234567",    "tankview12345678",  "tankview2026admin", "tankviewdefault",
         "adminadminadmin",    "qwertyuiopasdfg",   "sightekdefaultpwd", "changemepassword",

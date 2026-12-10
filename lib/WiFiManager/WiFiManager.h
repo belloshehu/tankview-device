@@ -38,9 +38,13 @@ public:
     // Structured command interface (all 12 Section 21 commands)
     NetworkCommandResult executeCommand(const NetworkCommand& cmd);
 
-    // Provisioning coordination helpers (used by ProvisioningManager)
+    // Provisioning & standalone Direct AP coordination helpers
     bool enterProvisioningAp(const char* wpa2Password);
     bool exitProvisioningAp(bool preserveConnectedSta);
+    bool enableLocalAccessPointMode();
+    bool toggleStandaloneAp();
+    // STRICTLY for physical ST7567 GLCD rendering — NEVER emit over REST/WS/BLE/Serial!
+    bool getDeviceApPasswordForGlcd(char* outBuf, size_t maxLen);
     bool beginCandidateStaTest(const char* ssid, const char* password);
     bool commitCandidateCredentials(const char* ssid, const char* password);
     void abortCandidateStaTest();
@@ -78,6 +82,8 @@ public:
 private:
     void processDriverEvents(hal::TimeMs nowMs);
     void scheduleReconnect(hal::TimeMs nowMs, WiFiDisconnectReason reason);
+    bool startProtectedLocalAp(WiFiOperatingMode radioMode);
+    void stopFallbackApIfIdle();
     void refreshAvailability();
     void pushEvent(NetworkEventType type, hal::TimeMs nowMs,
                    WiFiDisconnectReason reason = WiFiDisconnectReason::REASON_NONE);
@@ -107,6 +113,7 @@ private:
     uint8_t                          consecutiveFailures_;
     bool                             authFailureHalted_;
     bool                             everConnectedWithCurrentCreds_;
+    bool                             fallbackApActive_;
     WiFiDisconnectReason             lastDisconnectReason_;
     uint8_t                          lastRawDisconnectCode_;
     bool                             lastDisconnectIntentional_;

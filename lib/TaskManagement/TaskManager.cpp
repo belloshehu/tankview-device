@@ -39,7 +39,24 @@ bool TaskManager::startTasks(const TaskCallbacks& callbacks, bool simulateCreate
 
 #ifdef ARDUINO
     for (uint8_t i = 0U; i < static_cast<uint8_t>(TaskId::COUNT); ++i) {
-        const TaskId id       = static_cast<TaskId>(i);
+        const TaskId id = static_cast<TaskId>(i);
+        // Phase 18 Task Consolidation: skip spawning optional Core 0 tasks when their
+        // callback is consolidated (nullptr) into another Core 0 task (e.g., Prediction -> Storage).
+        TaskStepFn stepFn = nullptr;
+        switch (id) {
+            case TaskId::CONTROL_SAFETY: stepFn = callbacks_.controlSafetyStep; break;
+            case TaskId::PREDICTION:     stepFn = callbacks_.predictionStep; break;
+            case TaskId::STORAGE:        stepFn = callbacks_.storageStep; break;
+            case TaskId::DISPLAY_UI:     stepFn = callbacks_.displayUiStep; break;
+            case TaskId::NETWORK:        stepFn = callbacks_.networkStep; break;
+            case TaskId::AUTH_WORKER:    stepFn = callbacks_.authWorkerStep; break;
+            default: break;
+        }
+        if (stepFn == nullptr) {
+            handles_[i] = nullptr;
+            tracker_.markTaskRunning(id, false);
+            continue;
+        }
         const TaskSpec& sp    = getTaskSpec(id);
         trampolines_[i].mgr   = this;
         trampolines_[i].id    = id;

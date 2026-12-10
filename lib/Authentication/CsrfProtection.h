@@ -12,7 +12,9 @@ struct CsrfValidationResult {
     const char* reason;
 };
 
-// Session-bound CSRF + Origin/Referer protection for cookie-authenticated browser mutations (Sec 22).
+// Session-bound CSRF + strict Origin/Referer protection for cookie-authenticated browser mutations.
+// Phase 17 hardening: enforces host-end delimiter, rejects userinfo/subdomain spoofing,
+// validates private IPv4 literals strictly, and optionally enforces HTTPS when TLS is active.
 class CsrfProtection {
 public:
     static bool isStateChangingMethod(api::HttpMethod m) {
@@ -20,13 +22,16 @@ public:
                m == api::HttpMethod::HTTP_M_PATCH || m == api::HttpMethod::HTTP_M_DELETE;
     }
 
-    static bool isOriginTrusted(const char* originOrReferer, const char* allowedHost);
+    static bool isOriginTrusted(const char* originOrReferer, const char* allowedHost,
+                                bool requireHttps = false, const char* activeDeviceIp = nullptr);
 
     static CsrfValidationResult validateCookieMutation(const SessionManager& sessions,
                                                        const char* sessionId,
                                                        const char* suppliedCsrfToken,
                                                        const char* originHeader,
-                                                       const char* allowedHost);
+                                                       const char* allowedHost,
+                                                       bool requireHttps = false,
+                                                       const char* activeDeviceIp = nullptr);
 };
 
 }  // namespace auth

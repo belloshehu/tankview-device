@@ -24,7 +24,8 @@ enum class GatewayCommandType : uint8_t {
     GCMD_FAULT_RESET,
     GCMD_PREDICTION_RESET,
     GCMD_NETWORK_SCAN,
-    GCMD_NETWORK_RECONNECT
+    GCMD_NETWORK_RECONNECT,
+    GCMD_NETWORK_SET_MODE
 };
 
 enum class GatewayCommandSource : uint8_t {
@@ -94,6 +95,8 @@ inline const char* gatewayCommandTypeToStr(GatewayCommandType t) {
             return "NETWORK_SCAN";
         case GatewayCommandType::GCMD_NETWORK_RECONNECT:
             return "NETWORK_RECONNECT";
+        case GatewayCommandType::GCMD_NETWORK_SET_MODE:
+            return "NETWORK_SET_MODE";
         default:
             return "NONE";
     }
@@ -128,6 +131,9 @@ struct GatewayCommand {
     bool                  hasMaxRuntime;
     bool                  hasMinRestart;
     bool                  hasThresholds;
+    uint8_t               targetWifiMode;
+    char                  staSsid[33];
+    char                  staPassword[65];  // Wiped immediately after Core 0 handoff!
     char                  reason[32];
 };
 

@@ -371,5 +371,23 @@ storage::StorageResult NetworkConfigStore::getOrCreateDeviceApPassword(char* out
     return kv_.putBytes(kKvNamespace, kApSecretKey, buf, 14U);
 }
 
+storage::StorageResult NetworkConfigStore::rotateDeviceApPassword(char* outNewPassword,
+                                                                  size_t maxLen) {
+    if (!kv_.isInitialized()) {
+        return storage::StorageResult::NOT_INITIALIZED;
+    }
+    kv_.removeKey(kKvNamespace, kApSecretKey);
+    char fresh[16] = {0};
+    const storage::StorageResult st = getOrCreateDeviceApPassword(fresh, sizeof(fresh));
+    if (st == storage::StorageResult::SUCCESS && outNewPassword != nullptr && maxLen >= 11U) {
+        memcpy(outNewPassword, fresh, 11U);
+    }
+    volatile char* p = fresh;
+    for (size_t i = 0U; i < sizeof(fresh); ++i) {
+        p[i] = 0;
+    }
+    return st;
+}
+
 }  // namespace network
 }  // namespace tankview

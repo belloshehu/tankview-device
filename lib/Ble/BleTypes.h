@@ -51,7 +51,8 @@ enum BleSubscriptionMask : uint16_t {
     BLE_SUB_CONFIG_CHANGE = 0x0020U,
     BLE_SUB_NETWORK       = 0x0040U,
     BLE_SUB_DIAGNOSTICS   = 0x0080U,
-    BLE_SUB_ALL           = 0x00FFU
+    BLE_SUB_OTA_EVENTS    = 0x0100U,
+    BLE_SUB_ALL           = 0x01FFU
 };
 
 // Public device capability bitmask exposed in Device Info & Advertising (Section 8, 11)
@@ -66,7 +67,9 @@ enum BleCapabilityFlags : uint32_t {
     BLE_CAP_PREDICTIVE_ADVISORY = 0x00000040UL,
     BLE_CAP_LE_SECURE_CONN    = 0x00000080UL,
     BLE_CAP_PHYSICAL_PAIRING  = 0x00000100UL,
-    BLE_CAP_CALIBRATION       = 0x00000200UL
+    BLE_CAP_CALIBRATION       = 0x00000200UL,
+    BLE_CAP_SIGNED_OTA        = 0x00000400UL,
+    BLE_CAP_OTA_ROLLBACK      = 0x00000800UL
 };
 
 // Priority levels for BLE outbound flow control (Section 18 — smaller = higher priority)
@@ -140,6 +143,10 @@ enum class BleMsgType : uint8_t {
     MSG_DIAG_ACK_RSP        = 0x73U,
     MSG_MAINT_RECORD_REQ    = 0x74U,
     MSG_MAINT_RECORD_RSP    = 0x75U,
+    // Phase 17 Firmware Management & Recovery Status over existing GATT services (0x76..0x78)
+    MSG_OTA_STATUS_REQ      = 0x76U,
+    MSG_OTA_STATUS_RSP      = 0x77U,
+    MSG_OTA_PROGRESS_EV     = 0x78U,
     // Generic Error (0x7F)
     MSG_ERROR_RSP           = 0x7FU
 };

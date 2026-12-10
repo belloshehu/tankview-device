@@ -52,6 +52,8 @@ public:
     SecurityMiddleware(const IAuthProvider& authProvider, const hal::IClock& clock);
 
     void setAllowedOriginHost(const char* host);
+    void setActiveDeviceIp(const char* ip);
+    void setRequireHttpsOrigin(bool requireHttps) { requireHttpsOrigin_ = requireHttps; }
 
     AuthContext authenticateRequest(const RequestIdentity& id) const;
 
@@ -78,6 +80,8 @@ private:
     const IAuthProvider& authProvider_;
     const hal::IClock&   clock_;
     char                 allowedHost_[48];
+    char                 activeDeviceIp_[24];
+    bool                 requireHttpsOrigin_;
 
     SecurityEventRecord  events_[app_config::SECURITY_EVENT_LOG_CAPACITY];
     size_t               eventHead_;

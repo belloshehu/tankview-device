@@ -4,8 +4,17 @@
 #include <string.h>
 
 #include "AuthenticationManager.h"
+#include "DisplayManager.h"
+#include "DomesticFaultTranslator.h"
+#include "feature_config.h"
+#if ENABLE_BLE
 #include "BleManager.h"
+#endif
+#include "FactoryResetManager.h"
+#include "FirmwareUpdateManager.h"
+#if ENABLE_EXTENDED_DIAGNOSTICS
 #include "PredictiveMaintenanceEngine.h"
+#endif
 #include "app_config.h"
 #include "version.h"
 
@@ -13,22 +22,43 @@ namespace tankview {
 namespace ui {
 
 namespace {
+#if TANKVIEW_PROD_BUILD
+// Phase 18.1 Section 8: Simplified 5-screen domestic GLCD navigation
+const char* const kMainMenuItems[5] = {"Operation mode", "Pump control", "Settings",
+                                       "Connectivity",   "Back to Home"};
+const char* const kDomesticSettingsItems[6] = {"Water sensor", "Display", "Pump limits",
+                                               "Firmware info", "Factory reset", "Back"};
+const char* const kPumpControlItems[4] = {"Start pump", "Stop pump (SW)", "Reset protect", "Back"};
+const char* const kOperatingModeItems[4] = {"Automatic", "Manual", "Off", "Back"};
+const pump::PumpMode kOperatingModeValues[3] = {pump::PumpMode::AUTOMATIC, pump::PumpMode::MANUAL,
+                                                pump::PumpMode::OFF};
+#else
 const char* const kMainMenuItems[8] = {"Pump control", "Operating mode", "Sensor settings",
                                        "Pump settings", "Safety & Diag", "Connectivity",
                                        "Security",      "Exit"};
-const char* const kSecurityMenuItems[6] = {"Security status", "Auth setup",   "Pwd recovery",
-                                           "Transfer owner",  "Revoke all",   "Back"};
-const char* const kConnectivityMenuItems[8] = {"Wi-Fi status",    "Start provision", "Reconnect",
-                                               "Disable Wi-Fi",   "Enable Wi-Fi",    "Time sync",
-                                               "Reset network",   "Back"};
-const char* const kConnectivityMenuWithBle[9] = {"Wi-Fi status",    "Start provision", "Reconnect",
-                                                 "Disable Wi-Fi",   "Enable Wi-Fi",    "Time sync",
-                                                 "Reset network",   "Bluetooth",       "Back"};
-const char* const kBluetoothMenuItems[7] = {"BLE status",  "Pair device", "Enable BLE",
-                                            "Disable BLE", "Disconnect",  "Clear bonds", "Back"};
 const char* const kPumpControlItems[4] = {"Manual start", "Stop pump", "Reset fault", "Back"};
 const char* const kOperatingModeItems[6] = {"OFF", "AUTOMATIC", "MANUAL", "PREDICTIVE", "SERVICE",
                                             "Back"};
+#endif
+const char* const kSecurityMenuItems[6] = {"Security status", "Auth setup",   "Pwd recovery",
+                                           "Transfer owner",  "Revoke all",   "Back"};
+const char* const kSecurityMenuWithOta[9] = {"Security status", "Auth setup",     "Pwd recovery",
+                                             "Transfer owner",  "Revoke all",     "FW / OTA",
+                                             "Auth OTA upd",    "Auth reset",     "Back"};
+const char* const kConnectivityMenuItems[9] = {"Wi-Fi status",    "Direct AP info",
+                                               "Toggle Direct AP", "Wi-Fi mode",
+                                               "Start provision", "Reconnect",
+                                               "Time sync",       "Reset network",
+                                               "Back"};
+const char* const kConnectivityMenuWithBle[10] = {"Wi-Fi status",    "Direct AP info",
+                                                  "Toggle Direct AP", "Wi-Fi mode",
+                                                  "Start provision", "Reconnect",
+                                                  "Time sync",       "Reset network",
+                                                  "Bluetooth",       "Back"};
+const char* const kWifiModeItems[5] = {"Wi-Fi OFF", "Standalone AP", "Station (STA)", "AP + STA",
+                                       "Back"};
+const char* const kBluetoothMenuItems[7] = {"BLE status",  "Pair device", "Enable BLE",
+                                            "Disable BLE", "Disconnect",  "Clear bonds", "Back"};
 const char* const kSensorSettingsItems[6] = {"Primary sensor", "Secondary sensor", "Sensor status",
                                              "Float config", "Factory reset", "Back"};
 const char* const kSensorSelectItems[4] = {"Float switch", "Reed switch", "Pressure sensor",
@@ -80,6 +110,9 @@ MenuManager::MenuManager(const sensors::SensorManager& sensorManager,
       physicalAuth_(nullptr),
       bleManager_(nullptr),
       maintenanceEngine_(nullptr),
+      firmwareUpdate_(nullptr),
+      factoryReset_(nullptr),
+      displayManager_(nullptr),
       view_(MenuView::HOME),
       returnView_(MenuView::HOME),
       cursor_(0U),
@@ -146,19 +179,31 @@ void MenuManager::openConfirmation(PendingConfirmAction action, MenuView returnV
 uint8_t MenuManager::currentMenuItemCount() const {
     switch (view_) {
         case MenuView::MAIN_MENU:
+#if TANKVIEW_PROD_BUILD
+            return 5U;
+#else
             return 8U;
+#endif
         case MenuView::CONNECTIVITY_MENU:
-            return (bleManager_ != nullptr) ? 9U : 8U;
+            return (bleManager_ != nullptr) ? 10U : 9U;
+        case MenuView::CONNECTIVITY_MODE:
+            return 5U;
         case MenuView::BLUETOOTH_MENU:
             return 7U;
         case MenuView::SECURITY_MENU:
-            return 6U;
+            return (firmwareUpdate_ != nullptr) ? 9U : 6U;
         case MenuView::PUMP_CONTROL:
             return 4U;
         case MenuView::OPERATING_MODE:
+#if TANKVIEW_PROD_BUILD
+            return 4U;
+#else
             return 6U;
+#endif
         case MenuView::SENSOR_SETTINGS:
             return 6U;
+        case MenuView::DISPLAY_SETTINGS:
+            return 4U;
         case MenuView::PRIMARY_SENSOR_SELECT:
         case MenuView::SECONDARY_SENSOR_SELECT:
             return 4U;
@@ -220,9 +265,19 @@ void MenuManager::executeConfirmedAction() {
             break;
         }
         case PendingConfirmAction::FACTORY_RESET: {
-            const config::ConfigServiceResult res = configService_.factoryReset();
-            setStatusBanner(res == config::ConfigServiceResult::OK ? "Defaults set" : "Reset err",
-                            nowMs);
+            if (factoryReset_ != nullptr) {
+                const storage::FactoryResetResult fr = factoryReset_->executeReset(
+                    storage::FactoryResetScope::RESET_FULL_FACTORY, nullptr, true, 0UL, "glcd");
+                setStatusBanner(fr.ok ? (fr.safetyLockoutPreserved ? "Reset (lock kept)"
+                                                                   : "Factory reset OK")
+                                      : "Reset denied",
+                                nowMs);
+            } else {
+                const config::ConfigServiceResult res = configService_.factoryReset();
+                setStatusBanner(res == config::ConfigServiceResult::OK ? "Defaults set"
+                                                                       : "Reset err",
+                                nowMs);
+            }
             navigateTo(MenuView::HOME);
             break;
         }
@@ -288,10 +343,13 @@ void MenuManager::executeConfirmedAction() {
             break;
         }
         case PendingConfirmAction::CLEAR_BLE_BONDS: {
+#if ENABLE_BLE
             if (bleManager_ != nullptr) {
                 bleManager_->clearAllTrustedDevices(true);
                 setStatusBanner("BLE bonds cleared", nowMs);
-            } else {
+            } else
+#endif
+            {
                 setStatusBanner("BLE unavail", nowMs);
             }
             navigateTo(returnView_);
@@ -309,6 +367,19 @@ void MenuManager::handleMenuSelect() {
     const hal::TimeMs nowMs = clock_.millis();
     switch (view_) {
         case MenuView::MAIN_MENU:
+#if TANKVIEW_PROD_BUILD
+            if (cursor_ == 0U) {
+                navigateTo(MenuView::OPERATING_MODE);
+            } else if (cursor_ == 1U) {
+                navigateTo(MenuView::PUMP_CONTROL);
+            } else if (cursor_ == 2U) {
+                navigateTo(MenuView::SENSOR_SETTINGS);
+            } else if (cursor_ == 3U) {
+                navigateTo(MenuView::CONNECTIVITY_MENU);
+            } else {
+                navigateTo(MenuView::HOME);
+            }
+#else
             if (cursor_ == 0U) {
                 navigateTo(MenuView::PUMP_CONTROL);
             } else if (cursor_ == 1U) {
@@ -327,6 +398,7 @@ void MenuManager::handleMenuSelect() {
             } else {
                 navigateTo(MenuView::HOME);
             }
+#endif
             break;
 
         case MenuView::SECURITY_MENU:
@@ -355,6 +427,22 @@ void MenuManager::handleMenuSelect() {
             } else if (cursor_ == 4U) {
                 openConfirmation(PendingConfirmAction::REVOKE_ALL_SESSIONS,
                                  MenuView::SECURITY_MENU, "Revoke all sess?");
+            } else if (firmwareUpdate_ != nullptr && cursor_ == 5U) {
+                navigateTo(firmwareUpdate_->getRecoveryStatus().active ? MenuView::RECOVERY_MODE
+                                                                       : MenuView::FIRMWARE_STATUS);
+            } else if (firmwareUpdate_ != nullptr && (cursor_ == 6U || cursor_ == 7U)) {
+                auth::PhysicalAuthorizationService* pa =
+                    (physicalAuth_ != nullptr)
+                        ? physicalAuth_
+                        : (authManager_ != nullptr ? &authManager_->getPhysicalAuth() : nullptr);
+                if (pa != nullptr) {
+                    pa->grantPhysicalAuthorization(
+                        cursor_ == 6U ? auth::PhysicalAuthOperation::PHYS_OP_FIRMWARE_UPDATE
+                                      : auth::PhysicalAuthOperation::PHYS_OP_FACTORY_RESET);
+                    navigateTo(MenuView::PHYSICAL_AUTH_PROMPT);
+                } else {
+                    setStatusBanner("Auth unavail", nowMs);
+                }
             } else {
                 navigateTo(MenuView::MAIN_MENU);
             }
@@ -364,6 +452,24 @@ void MenuManager::handleMenuSelect() {
             if (cursor_ == 0U) {
                 navigateTo(MenuView::CONNECTIVITY_STATUS);
             } else if (cursor_ == 1U) {
+                navigateTo(MenuView::DIRECT_AP_INFO);
+            } else if (cursor_ == 2U) {
+                if (wifiManager_ != nullptr) {
+                    if (provisioningManager_ != nullptr && provisioningManager_->isActive()) {
+                        provisioningManager_->stopProvisioning(false);
+                    }
+                    const bool ok = wifiManager_->toggleStandaloneAp();
+                    const bool apNow =
+                        (wifiManager_->getApState() == network::ApLinkState::AP_LOCAL_ACTIVE);
+                    setStatusBanner(ok ? (apNow ? "Direct AP ON" : "Direct AP OFF") : "AP toggle err",
+                                    nowMs);
+                    if (ok && apNow) {
+                        navigateTo(MenuView::DIRECT_AP_INFO);
+                    }
+                }
+            } else if (cursor_ == 3U) {
+                navigateTo(MenuView::CONNECTIVITY_MODE);
+            } else if (cursor_ == 4U) {
                 if (provisioningManager_ != nullptr) {
                     if (!provisioningManager_->isActive()) {
                         provisioningManager_->startProvisioning();
@@ -372,52 +478,63 @@ void MenuManager::handleMenuSelect() {
                 } else {
                     setStatusBanner("Prov unavail", nowMs);
                 }
-            } else if (cursor_ == 2U) {
+            } else if (cursor_ == 5U) {
                 if (wifiManager_ != nullptr) {
                     network::NetworkCommand cmd{};
-                    cmd.commandId  = nextCmdId_++;
-                    cmd.type       = network::NetworkCommandType::RECONNECT_NETWORK;
-                    cmd.source     = network::NetworkCommandSource::SRC_GLCD_BUTTON;
+                    cmd.commandId   = nextCmdId_++;
+                    cmd.type        = network::NetworkCommandType::RECONNECT_NETWORK;
+                    cmd.source      = network::NetworkCommandSource::SRC_GLCD_BUTTON;
                     cmd.createdAtMs = nowMs;
-                    cmd.authorized = true;
+                    cmd.authorized  = true;
                     const network::NetworkCommandResult r = wifiManager_->executeCommand(cmd);
                     setStatusBanner(r.detail, nowMs);
                 }
-            } else if (cursor_ == 3U) {
-                if (wifiManager_ != nullptr) {
-                    network::NetworkCommand cmd{};
-                    cmd.commandId  = nextCmdId_++;
-                    cmd.type       = network::NetworkCommandType::DISABLE_WIFI;
-                    cmd.source     = network::NetworkCommandSource::SRC_GLCD_BUTTON;
-                    cmd.createdAtMs = nowMs;
-                    cmd.authorized = true;
-                    wifiManager_->executeCommand(cmd);
-                    setStatusBanner("Wi-Fi disabled", nowMs);
-                }
-            } else if (cursor_ == 4U) {
-                if (wifiManager_ != nullptr) {
-                    network::NetworkCommand cmd{};
-                    cmd.commandId  = nextCmdId_++;
-                    cmd.type       = network::NetworkCommandType::ENABLE_WIFI;
-                    cmd.source     = network::NetworkCommandSource::SRC_GLCD_BUTTON;
-                    cmd.createdAtMs = nowMs;
-                    cmd.authorized = true;
-                    wifiManager_->executeCommand(cmd);
-                    setStatusBanner("Wi-Fi enabled", nowMs);
-                }
-            } else if (cursor_ == 5U) {
-                navigateTo(MenuView::TIME_SYNC_STATUS);
             } else if (cursor_ == 6U) {
+                navigateTo(MenuView::TIME_SYNC_STATUS);
+            } else if (cursor_ == 7U) {
                 openConfirmation(PendingConfirmAction::RESET_NETWORK_CONFIG,
                                  MenuView::CONNECTIVITY_MENU, "Reset Wi-Fi?");
-            } else if (cursor_ == 7U && bleManager_ != nullptr) {
+            } else if (cursor_ == 8U && bleManager_ != nullptr) {
                 navigateTo(MenuView::BLUETOOTH_MENU);
             } else {
                 navigateTo(MenuView::MAIN_MENU);
             }
             break;
 
+        case MenuView::CONNECTIVITY_MODE:
+            if (cursor_ < 4U && wifiManager_ != nullptr) {
+                if (provisioningManager_ != nullptr && provisioningManager_->isActive()) {
+                    provisioningManager_->stopProvisioning(false);
+                }
+                static const network::WiFiOperatingMode kModeMap[4] = {
+                    network::WiFiOperatingMode::WIFI_DISABLED,
+                    network::WiFiOperatingMode::ACCESS_POINT,
+                    network::WiFiOperatingMode::STATION,
+                    network::WiFiOperatingMode::AP_STATION};
+                network::NetworkCommand cmd{};
+                cmd.commandId   = nextCmdId_++;
+                cmd.type        = network::NetworkCommandType::SET_WIFI_MODE;
+                cmd.source      = network::NetworkCommandSource::SRC_GLCD_BUTTON;
+                cmd.createdAtMs = nowMs;
+                cmd.authorized  = true;
+                cmd.targetMode  = kModeMap[cursor_];
+                const network::NetworkCommandResult r = wifiManager_->executeCommand(cmd);
+                setStatusBanner(r.code == network::NetworkCommandResultCode::RES_ACCEPTED
+                                    ? network::wifiModeToStr(kModeMap[cursor_])
+                                    : r.detail,
+                                nowMs);
+                if (kModeMap[cursor_] == network::WiFiOperatingMode::ACCESS_POINT) {
+                    navigateTo(MenuView::DIRECT_AP_INFO);
+                } else {
+                    navigateTo(MenuView::CONNECTIVITY_STATUS);
+                }
+            } else {
+                navigateTo(MenuView::CONNECTIVITY_MENU);
+            }
+            break;
+
         case MenuView::BLUETOOTH_MENU:
+#if ENABLE_BLE
             if (cursor_ == 0U) {
                 navigateTo(MenuView::BLUETOOTH_STATUS);
             } else if (cursor_ == 1U) {
@@ -447,6 +564,10 @@ void MenuManager::handleMenuSelect() {
             } else {
                 navigateTo(MenuView::CONNECTIVITY_MENU);
             }
+#else
+            setStatusBanner("BLE disabled", nowMs);
+            navigateTo(MenuView::CONNECTIVITY_MENU);
+#endif
             break;
 
         case MenuView::PUMP_CONTROL:
@@ -467,11 +588,19 @@ void MenuManager::handleMenuSelect() {
             break;
 
         case MenuView::OPERATING_MODE: {
+#if TANKVIEW_PROD_BUILD
+            if (cursor_ >= 3U) {
+                navigateTo(MenuView::MAIN_MENU);
+                break;
+            }
+            const pump::PumpMode target = kOperatingModeValues[cursor_];
+#else
             if (cursor_ >= 5U) {
                 navigateTo(MenuView::MAIN_MENU);
                 break;
             }
             const pump::PumpMode target = static_cast<pump::PumpMode>(cursor_);
+#endif
             const pump::PumpCommand cmd = pump::PumpCommand::makeSetMode(
                 nextCmdId_++, pump::PumpCommandSource::PHYSICAL_BUTTON, nowMs, target, true);
             const pump::PumpCommandResult res = pumpController_.submitCommand(cmd);
@@ -487,6 +616,22 @@ void MenuManager::handleMenuSelect() {
         }
 
         case MenuView::SENSOR_SETTINGS:
+#if TANKVIEW_PROD_BUILD
+            if (cursor_ == 0U) {
+                navigateTo(MenuView::PRIMARY_SENSOR_SELECT);
+            } else if (cursor_ == 1U) {
+                navigateTo(MenuView::DISPLAY_SETTINGS);
+            } else if (cursor_ == 2U) {
+                navigateTo(MenuView::PUMP_SETTINGS);
+            } else if (cursor_ == 3U) {
+                navigateTo(MenuView::FIRMWARE_STATUS);
+            } else if (cursor_ == 4U) {
+                openConfirmation(PendingConfirmAction::FACTORY_RESET, MenuView::SENSOR_SETTINGS,
+                                 "Factory reset?");
+            } else {
+                navigateTo(MenuView::MAIN_MENU);
+            }
+#else
             if (cursor_ == 0U) {
                 navigateTo(MenuView::PRIMARY_SENSOR_SELECT);
             } else if (cursor_ == 1U) {
@@ -501,7 +646,48 @@ void MenuManager::handleMenuSelect() {
             } else {
                 navigateTo(MenuView::MAIN_MENU);
             }
+#endif
             break;
+
+        case MenuView::DISPLAY_SETTINGS: {
+            uint8_t contrast = displayManager_ != nullptr ? displayManager_->getContrast()
+                                                          : app_config::DISPLAY_DEFAULT_CONTRAST;
+            uint16_t timeout = displayManager_ != nullptr ? displayManager_->getSleepTimeoutSec()
+                                                          : app_config::DISPLAY_DEFAULT_TIMEOUT_SEC;
+            if (cursor_ == 0U) {
+                contrast = (contrast + 5U > app_config::DISPLAY_CONTRAST_MAX)
+                               ? app_config::DISPLAY_CONTRAST_MIN
+                               : static_cast<uint8_t>(contrast + 5U);
+            } else if (cursor_ == 1U) {
+                if (timeout == 0U) {
+                    timeout = 30U;
+                } else if (timeout == 30U) {
+                    timeout = 60U;
+                } else if (timeout == 60U) {
+                    timeout = 300U;
+                } else {
+                    timeout = 0U;
+                }
+            } else if (cursor_ == 2U) {
+                contrast = app_config::DISPLAY_DEFAULT_CONTRAST;
+            } else {
+                navigateTo(MenuView::SENSOR_SETTINGS);
+                break;
+            }
+            if (displayManager_ != nullptr) {
+                (void)displayManager_->setContrast(contrast);
+                displayManager_->setSleepTimeoutSec(timeout);
+            }
+            if (storageManager_ != nullptr) {
+                storage::DeviceConfigurationRecord dc = storageManager_->getDeviceConfig();
+                dc.displayContrast                    = contrast;
+                dc.displaySleepTimeoutSec             = timeout;
+                (void)storageManager_->saveDeviceConfig(dc);
+            }
+            setStatusBanner("Display saved", nowMs);
+            dirty_ = true;
+            break;
+        }
 
         case MenuView::PRIMARY_SENSOR_SELECT:
             openConfirmation(PendingConfirmAction::SET_PRIMARY_SENSOR,
@@ -710,11 +896,34 @@ display::DisplayNavAction MenuManager::onButtonEvent(const hal::ButtonEvent& eve
         view_ == MenuView::SYSTEM_HEALTH || view_ == MenuView::STATISTICS ||
         view_ == MenuView::STORAGE_DIAGNOSTICS || view_ == MenuView::PREDICTIVE_OVERVIEW ||
         view_ == MenuView::PREDICTIVE_DETAILS || view_ == MenuView::CONNECTIVITY_STATUS ||
-        view_ == MenuView::PROVISIONING_ACTIVE || view_ == MenuView::TIME_SYNC_STATUS ||
+        view_ == MenuView::DIRECT_AP_INFO || view_ == MenuView::PROVISIONING_ACTIVE ||
+        view_ == MenuView::TIME_SYNC_STATUS ||
         view_ == MenuView::SECURITY_STATUS || view_ == MenuView::PHYSICAL_AUTH_PROMPT ||
         view_ == MenuView::BLUETOOTH_STATUS || view_ == MenuView::BLUETOOTH_PAIRING ||
-        view_ == MenuView::MAINTENANCE_STATUS) {
+        view_ == MenuView::MAINTENANCE_STATUS || view_ == MenuView::FIRMWARE_STATUS ||
+        view_ == MenuView::RECOVERY_MODE) {
         if (event.id == hal::ButtonId::SW1 && event.type == hal::ButtonEventType::SHORT_CLICK) {
+#if TANKVIEW_PROD_BUILD
+            if (view_ == MenuView::HOME) {
+                navigateTo(MenuView::MAIN_MENU);
+            } else if (view_ == MenuView::CONNECTIVITY_STATUS) {
+                navigateTo(MenuView::DIRECT_AP_INFO);
+            } else if (view_ == MenuView::DIRECT_AP_INFO) {
+                if (wifiManager_ != nullptr) {
+                    if (provisioningManager_ != nullptr && provisioningManager_->isActive()) {
+                        provisioningManager_->stopProvisioning(false);
+                    }
+                    const bool ok = wifiManager_->toggleStandaloneAp();
+                    const bool apNow =
+                        (wifiManager_->getApState() == network::ApLinkState::AP_LOCAL_ACTIVE);
+                    setStatusBanner(ok ? (apNow ? "Direct AP ON" : "Direct AP OFF") : "AP toggle err",
+                                    event.timestampMs);
+                    dirty_ = true;
+                }
+            } else {
+                navigateTo(MenuView::HOME);
+            }
+#else
             if (view_ == MenuView::HOME) {
                 navigateTo(MenuView::PUMP_STATUS);
             } else if (view_ == MenuView::PUMP_STATUS) {
@@ -732,15 +941,46 @@ display::DisplayNavAction MenuManager::onButtonEvent(const hal::ButtonEvent& eve
             } else if (view_ == MenuView::PREDICTIVE_OVERVIEW) {
                 navigateTo(MenuView::PREDICTIVE_DETAILS);
             } else if (view_ == MenuView::CONNECTIVITY_STATUS) {
-                navigateTo(MenuView::TIME_SYNC_STATUS);
+                navigateTo(MenuView::DIRECT_AP_INFO);
+            } else if (view_ == MenuView::DIRECT_AP_INFO) {
+                if (wifiManager_ != nullptr) {
+                    if (provisioningManager_ != nullptr && provisioningManager_->isActive()) {
+                        provisioningManager_->stopProvisioning(false);
+                    }
+                    const bool ok = wifiManager_->toggleStandaloneAp();
+                    const bool apNow =
+                        (wifiManager_->getApState() == network::ApLinkState::AP_LOCAL_ACTIVE);
+                    setStatusBanner(ok ? (apNow ? "Direct AP ON" : "Direct AP OFF") : "AP toggle err",
+                                    event.timestampMs);
+                    dirty_ = true;
+                }
             } else {
                 navigateTo(MenuView::HOME);
             }
+#endif
         } else if (event.id == hal::ButtonId::SW1 &&
                    event.type == hal::ButtonEventType::LONG_PRESS) {
             navigateTo(MenuView::MAIN_MENU);
         } else if (event.id == hal::ButtonId::SW2 &&
                    event.type == hal::ButtonEventType::SHORT_CLICK) {
+#if TANKVIEW_PROD_BUILD
+            if (view_ == MenuView::HOME) {
+                if (indicator_ != nullptr && indicator_->isBuzzerOn()) {
+                    indicator_->muteAudibleAlarm(app_config::BUZZER_MUTE_DEFAULT_SEC * 1000UL);
+                    setStatusBanner("Alarm muted", nowMs);
+                } else if (pumpController_.getTelemetrySnapshot().commandedRelayOn) {
+                    const pump::PumpCommand cmd = pump::PumpCommand::makeStop(
+                        nextCmdId_++, pump::PumpCommandSource::PHYSICAL_BUTTON, nowMs,
+                        "glcd_home_sw_stop");
+                    pumpController_.submitCommand(cmd);
+                    setStatusBanner("Pump stopped (SW)", nowMs);
+                } else {
+                    navigateTo(MenuView::PUMP_CONTROL);
+                }
+            } else {
+                navigateTo(MenuView::HOME);
+            }
+#else
             if (view_ == MenuView::HOME) {
                 navigateTo(MenuView::PUMP_STATUS);
             } else if (view_ == MenuView::PREDICTIVE_OVERVIEW) {
@@ -748,25 +988,32 @@ display::DisplayNavAction MenuManager::onButtonEvent(const hal::ButtonEvent& eve
             } else {
                 navigateTo(MenuView::HOME);
             }
+#endif
         } else if (event.id == hal::ButtonId::SW2 &&
                    event.type == hal::ButtonEventType::LONG_PRESS) {
             if (view_ == MenuView::PUMP_SAFETY || view_ == MenuView::SYSTEM_HEALTH ||
                 view_ == MenuView::STATISTICS || view_ == MenuView::STORAGE_DIAGNOSTICS ||
                 view_ == MenuView::PREDICTIVE_OVERVIEW || view_ == MenuView::PREDICTIVE_DETAILS ||
-                view_ == MenuView::MAINTENANCE_STATUS) {
+                view_ == MenuView::MAINTENANCE_STATUS || view_ == MenuView::FIRMWARE_STATUS ||
+        view_ == MenuView::RECOVERY_MODE) {
                 navigateTo(MenuView::SAFETY_MENU);
             } else if (view_ == MenuView::CONNECTIVITY_STATUS ||
+                       view_ == MenuView::DIRECT_AP_INFO ||
                        view_ == MenuView::PROVISIONING_ACTIVE ||
                        view_ == MenuView::TIME_SYNC_STATUS) {
                 navigateTo(MenuView::CONNECTIVITY_MENU);
             } else if (view_ == MenuView::SECURITY_STATUS ||
-                       view_ == MenuView::PHYSICAL_AUTH_PROMPT) {
+                       view_ == MenuView::PHYSICAL_AUTH_PROMPT ||
+                       view_ == MenuView::FIRMWARE_STATUS ||
+                       view_ == MenuView::RECOVERY_MODE) {
                 navigateTo(MenuView::SECURITY_MENU);
             } else if (view_ == MenuView::BLUETOOTH_STATUS ||
                        view_ == MenuView::BLUETOOTH_PAIRING) {
+#if ENABLE_BLE
                 if (view_ == MenuView::BLUETOOTH_PAIRING && bleManager_ != nullptr) {
                     bleManager_->closePhysicalPairingWindow();
                 }
+#endif
                 navigateTo(MenuView::BLUETOOTH_MENU);
             } else {
                 navigateTo(MenuView::HOME);
@@ -787,13 +1034,14 @@ display::DisplayNavAction MenuManager::onButtonEvent(const hal::ButtonEvent& eve
             navigateTo(MenuView::HOME);
         } else if (view_ == MenuView::PRIMARY_SENSOR_SELECT ||
                    view_ == MenuView::SECONDARY_SENSOR_SELECT ||
-                   view_ == MenuView::FLOAT_CONFIG) {
+                   view_ == MenuView::FLOAT_CONFIG || view_ == MenuView::DISPLAY_SETTINGS) {
             navigateTo(MenuView::SENSOR_SETTINGS);
         } else if (view_ == MenuView::FAULT_DETAIL) {
             navigateTo(MenuView::ACTIVE_FAULTS);
         } else if (view_ == MenuView::ACTIVE_FAULTS || view_ == MenuView::RECENT_EVENTS) {
             navigateTo(MenuView::SAFETY_MENU);
-        } else if (view_ == MenuView::BLUETOOTH_MENU) {
+        } else if (view_ == MenuView::BLUETOOTH_MENU ||
+                   view_ == MenuView::CONNECTIVITY_MODE) {
             navigateTo(MenuView::CONNECTIVITY_MENU);
         } else {
             navigateTo(MenuView::MAIN_MENU);
@@ -810,7 +1058,10 @@ bool MenuManager::needsRedraw(hal::TimeMs nowMs) const {
     if (isCriticalAlertTakingPriority() && !alertDismissedForInspect_ &&
         (view_ == MenuView::HOME || view_ == MenuView::PUMP_STATUS ||
          view_ == MenuView::BLUETOOTH_MENU || view_ == MenuView::BLUETOOTH_STATUS ||
-         view_ == MenuView::BLUETOOTH_PAIRING || view_ == MenuView::MAINTENANCE_STATUS)) {
+         view_ == MenuView::BLUETOOTH_PAIRING || view_ == MenuView::MAINTENANCE_STATUS ||
+         view_ == MenuView::FIRMWARE_STATUS || view_ == MenuView::RECOVERY_MODE ||
+         view_ == MenuView::PROVISIONING_ACTIVE || view_ == MenuView::SECURITY_STATUS ||
+         view_ == MenuView::PHYSICAL_AUTH_PROMPT)) {
         return true;
     }
     if (view_ == MenuView::HOME || view_ == MenuView::PUMP_STATUS ||
@@ -831,6 +1082,14 @@ void MenuManager::renderHome(display::IGraphicalDisplay& display) {
     display.setFont(display::DisplayFont::MEDIUM);
     display.drawText(2, 9, FW_PRODUCT_NAME);
     display.setFont(display::DisplayFont::SMALL);
+    if (wifiManager_ != nullptr) {
+        const bool apOn  = (wifiManager_->getApState() != network::ApLinkState::AP_OFF);
+        const bool staOn = (wifiManager_->getStaState() == network::StaLinkState::STA_CONNECTED);
+        const char* netTag = (apOn && staOn) ? "AP+" : (apOn ? "AP" : (staOn ? "STA" : ""));
+        if (netTag[0] != '\0') {
+            display.drawText(58, 8, netTag);
+        }
+    }
     display.drawText(86, 8, pump::pumpModeToStr(t.operatingMode));
     display.drawLine(0, 11, 127, 11);
 
@@ -901,6 +1160,23 @@ void MenuManager::renderHome(display::IGraphicalDisplay& display) {
     snprintf(line, sizeof(line), "PUMP:%s", pump::pumpStateToStr(t.pumpState));
     display.drawText(42, 42, line);
 
+#if TANKVIEW_PROD_BUILD
+    {
+        const fault::FaultManager* fm =
+            (safetyManager_ != nullptr) ? &safetyManager_->getFaultManager() : nullptr;
+        const bool locked = (safetyManager_ != nullptr) && safetyManager_->isLockoutActive();
+        const bool primaryOk = m.measurementValid && (m.health == sensors::SensorHealthState::HEALTHY);
+        const fault::DomesticHealthSummary hSum = fault::DomesticFaultTranslator::summarize(
+            fm, locked, locked, t.installationVerified, primaryOk);
+        snprintf(line, sizeof(line), "%.14s", hSum.headline);
+        display.drawText(42, 52, line);
+    }
+    if (statusBanner_[0] != '\0' && clock_.millis() < bannerUntilMs_) {
+        display.drawText(42, 62, statusBanner_);
+    } else {
+        display.drawText(42, 62, t.commandedRelayOn ? "SW2:SW Stop" : "SW1:Menu");
+    }
+#else
     if (safetyManager_ != nullptr) {
         const safety::SafetyTelemetrySnapshot st = safetyManager_->getTelemetrySnapshot();
         snprintf(line, sizeof(line), "S:%s F:%u", safety::safetyStateToStr(st.safetyState),
@@ -919,6 +1195,7 @@ void MenuManager::renderHome(display::IGraphicalDisplay& display) {
     } else {
         display.drawText(42, 62, t.commandedRelayOn ? "RLY:ON" : "RLY:OFF");
     }
+#endif
 }
 
 void MenuManager::renderPumpStatus(display::IGraphicalDisplay& display) {
@@ -1320,11 +1597,14 @@ void MenuManager::render(display::IGraphicalDisplay& display, hal::TimeMs nowMs)
         lastAnimMs_ = nowMs;
     }
 
-    // Critical fault alert preempts ordinary monitoring screens (Section 24).
+    // Critical fault alert preempts ordinary monitoring, update & security screens (Sec 24 & 33).
     if (isCriticalAlertTakingPriority() && !alertDismissedForInspect_ &&
         (view_ == MenuView::HOME || view_ == MenuView::PUMP_STATUS ||
          view_ == MenuView::BLUETOOTH_MENU || view_ == MenuView::BLUETOOTH_STATUS ||
-         view_ == MenuView::BLUETOOTH_PAIRING || view_ == MenuView::MAINTENANCE_STATUS)) {
+         view_ == MenuView::BLUETOOTH_PAIRING || view_ == MenuView::MAINTENANCE_STATUS ||
+         view_ == MenuView::FIRMWARE_STATUS || view_ == MenuView::RECOVERY_MODE ||
+         view_ == MenuView::PROVISIONING_ACTIVE || view_ == MenuView::SECURITY_STATUS ||
+         view_ == MenuView::PHYSICAL_AUTH_PROMPT)) {
         view_ = MenuView::CRITICAL_FAULT_ALERT;
     } else if (!isCriticalAlertTakingPriority() && view_ == MenuView::CRITICAL_FAULT_ALERT) {
         alertDismissedForInspect_ = false;
@@ -1339,15 +1619,42 @@ void MenuManager::render(display::IGraphicalDisplay& display, hal::TimeMs nowMs)
             renderPumpStatus(display);
             break;
         case MenuView::MAIN_MENU:
+#if TANKVIEW_PROD_BUILD
+            renderListMenu(display, "TankView Menu", kMainMenuItems, 5U);
+#else
             renderListMenu(display, "Main Menu", kMainMenuItems, 8U);
+#endif
             break;
         case MenuView::CONNECTIVITY_MENU:
             if (bleManager_ != nullptr) {
-                renderListMenu(display, "Connectivity", kConnectivityMenuWithBle, 9U);
+                renderListMenu(display, "Connectivity", kConnectivityMenuWithBle, 10U);
             } else {
-                renderListMenu(display, "Connectivity", kConnectivityMenuItems, 8U);
+                renderListMenu(display, "Connectivity", kConnectivityMenuItems, 9U);
             }
             break;
+        case MenuView::CONNECTIVITY_MODE: {
+            int8_t activeIdx = -1;
+            if (wifiManager_ != nullptr) {
+                switch (wifiManager_->getConfig().operatingMode) {
+                    case network::WiFiOperatingMode::WIFI_DISABLED:
+                        activeIdx = 0;
+                        break;
+                    case network::WiFiOperatingMode::ACCESS_POINT:
+                        activeIdx = 1;
+                        break;
+                    case network::WiFiOperatingMode::STATION:
+                        activeIdx = 2;
+                        break;
+                    case network::WiFiOperatingMode::AP_STATION:
+                        activeIdx = 3;
+                        break;
+                    default:
+                        break;
+                }
+            }
+            renderListMenu(display, "Wi-Fi Mode", kWifiModeItems, 5U, activeIdx);
+            break;
+        }
         case MenuView::BLUETOOTH_MENU:
             renderListMenu(display, "Bluetooth", kBluetoothMenuItems, 7U);
             break;
@@ -1358,7 +1665,11 @@ void MenuManager::render(display::IGraphicalDisplay& display, hal::TimeMs nowMs)
             renderBluetoothPairing(display);
             break;
         case MenuView::SECURITY_MENU:
-            renderListMenu(display, "Security", kSecurityMenuItems, 6U);
+            if (firmwareUpdate_ != nullptr) {
+                renderListMenu(display, "Security", kSecurityMenuWithOta, 9U);
+            } else {
+                renderListMenu(display, "Security", kSecurityMenuItems, 6U);
+            }
             break;
         case MenuView::SECURITY_STATUS:
             renderSecurityStatus(display);
@@ -1370,12 +1681,47 @@ void MenuManager::render(display::IGraphicalDisplay& display, hal::TimeMs nowMs)
             renderListMenu(display, "Pump Control", kPumpControlItems, 4U);
             break;
         case MenuView::OPERATING_MODE:
+#if TANKVIEW_PROD_BUILD
+        {
+            int8_t activeModeIdx = 2;
+            if (pumpController_.getMode() == pump::PumpMode::AUTOMATIC) {
+                activeModeIdx = 0;
+            } else if (pumpController_.getMode() == pump::PumpMode::MANUAL) {
+                activeModeIdx = 1;
+            }
+            renderListMenu(display, "Operation Mode", kOperatingModeItems, 4U, activeModeIdx);
+            break;
+        }
+#else
             renderListMenu(display, "Operating Mode", kOperatingModeItems, 6U,
                            static_cast<int8_t>(pumpController_.getMode()));
             break;
+#endif
         case MenuView::SENSOR_SETTINGS:
+#if TANKVIEW_PROD_BUILD
+            renderListMenu(display, "Settings", kDomesticSettingsItems, 6U);
+#else
             renderListMenu(display, "Sensor Settings", kSensorSettingsItems, 6U);
+#endif
             break;
+        case MenuView::DISPLAY_SETTINGS: {
+            const uint8_t c = displayManager_ != nullptr ? displayManager_->getContrast()
+                                                         : app_config::DISPLAY_DEFAULT_CONTRAST;
+            const uint16_t ts = displayManager_ != nullptr ? displayManager_->getSleepTimeoutSec()
+                                                           : app_config::DISPLAY_DEFAULT_TIMEOUT_SEC;
+            char d0[24], d1[24];
+            snprintf(d0, sizeof(d0), "Contrast:%u", static_cast<unsigned>(c));
+            if (ts == 0U) {
+                snprintf(d1, sizeof(d1), "Timeout:Always On");
+            } else if (ts >= 60U) {
+                snprintf(d1, sizeof(d1), "Timeout:%um", static_cast<unsigned>(ts / 60U));
+            } else {
+                snprintf(d1, sizeof(d1), "Timeout:%us", static_cast<unsigned>(ts));
+            }
+            const char* items[4] = {d0, d1, "Default contrast", "Back"};
+            renderListMenu(display, "Display", items, 4U);
+            break;
+        }
         case MenuView::PRIMARY_SENSOR_SELECT: {
             int8_t active = -1;
             for (int8_t i = 0; i < 4; ++i) {
@@ -1450,6 +1796,12 @@ void MenuManager::render(display::IGraphicalDisplay& display, hal::TimeMs nowMs)
         case MenuView::MAINTENANCE_STATUS:
             renderMaintenanceStatus(display);
             break;
+        case MenuView::FIRMWARE_STATUS:
+            renderFirmwareStatus(display);
+            break;
+        case MenuView::RECOVERY_MODE:
+            renderRecoveryMode(display);
+            break;
         case MenuView::ACTIVE_FAULTS:
             renderActiveFaults(display);
             break;
@@ -1479,6 +1831,9 @@ void MenuManager::render(display::IGraphicalDisplay& display, hal::TimeMs nowMs)
             break;
         case MenuView::CONNECTIVITY_STATUS:
             renderConnectivityStatus(display);
+            break;
+        case MenuView::DIRECT_AP_INFO:
+            renderDirectApInfo(display);
             break;
         case MenuView::PROVISIONING_ACTIVE:
             renderProvisioningActive(display);
@@ -1510,19 +1865,90 @@ void MenuManager::renderConnectivityStatus(display::IGraphicalDisplay& display) 
              network::wifiModeToStr(t.configuredMode));
     display.drawText(2, 21, line);
 
-    snprintf(line, sizeof(line), "Net:%s",
-             t.connectedSsid[0] != '\0' ? t.connectedSsid : "No network");
-    display.drawText(2, 31, line);
+    if (t.networkState == network::NetworkState::NET_DISABLED) {
+        display.drawText(2, 31, "Radio: OFF (Offline)");
+        display.drawText(2, 41, "Core1 Safety: ACTIVE");
+        display.drawText(2, 51, "Web/mDNS: STOPPED");
+        display.drawText(2, 62, "SW1:APInfo SW2L:Back");
+        return;
+    }
 
-    snprintf(line, sizeof(line), "IP:%s", t.localIp);
-    display.drawText(2, 41, line);
+    if (t.apState == network::ApLinkState::AP_LOCAL_ACTIVE &&
+        t.staState != network::StaLinkState::STA_CONNECTED) {
+        snprintf(line, sizeof(line), "AP:%s", t.apSsid);
+        display.drawText(2, 31, line);
+        snprintf(line, sizeof(line), "IP:%s HTTPS", t.apIp);
+        display.drawText(2, 41, line);
+        snprintf(line, sizeof(line), "Cli:%u/%u %s", static_cast<unsigned>(t.apClientCount),
+                 static_cast<unsigned>(app_config::WIFI_AP_MAX_CLIENTS),
+                 t.mdnsActive ? "mDNS" : "AP");
+        display.drawText(2, 51, line);
+    } else if (t.apState == network::ApLinkState::AP_LOCAL_ACTIVE &&
+               t.staState == network::StaLinkState::STA_CONNECTED) {
+        snprintf(line, sizeof(line), "STA:%s", t.connectedSsid);
+        display.drawText(2, 31, line);
+        snprintf(line, sizeof(line), "IP:%s", t.localIp);
+        display.drawText(2, 41, line);
+        snprintf(line, sizeof(line), "AP:%s C:%u", t.apIp, static_cast<unsigned>(t.apClientCount));
+        display.drawText(2, 51, line);
+    } else {
+        snprintf(line, sizeof(line), "Net:%s",
+                 t.connectedSsid[0] != '\0' ? t.connectedSsid : "No network");
+        display.drawText(2, 31, line);
 
-    snprintf(line, sizeof(line), "RSSI:%ddBm %s", static_cast<int>(t.rssiDbm),
-             t.mdnsActive ? "mDNS" : "NoMDNS");
-    display.drawText(2, 51, line);
+        snprintf(line, sizeof(line), "IP:%s", t.localIp);
+        display.drawText(2, 41, line);
+
+        snprintf(line, sizeof(line), "RSSI:%ddBm %s", static_cast<int>(t.rssiDbm),
+                 t.mdnsActive ? "mDNS" : "NoMDNS");
+        display.drawText(2, 51, line);
+    }
 
     snprintf(line, sizeof(line), "%s.local", t.hostname);
     display.drawText(2, 62, line);
+}
+
+void MenuManager::renderDirectApInfo(display::IGraphicalDisplay& display) {
+    display.setDrawColor(display::DisplayColor::ON);
+    display.setFont(display::DisplayFont::MEDIUM);
+    display.drawText(2, 9, "Direct Wi-Fi AP");
+    display.drawLine(0, 11, 127, 11);
+
+    display.setFont(display::DisplayFont::SMALL);
+    if (wifiManager_ == nullptr) {
+        display.drawText(2, 26, "Wi-Fi unattached");
+        display.drawText(2, 62, "SW2L:Back");
+        return;
+    }
+
+    const network::NetworkTelemetrySnapshot t = wifiManager_->getTelemetrySnapshot();
+    const bool apOn = (t.apState == network::ApLinkState::AP_LOCAL_ACTIVE);
+    char line[28];
+
+    snprintf(line, sizeof(line), "SSID:%s", t.apSsid);
+    display.drawText(2, 21, line);
+
+    char pass[16] = {0};
+    if (wifiManager_->getDeviceApPasswordForGlcd(pass, sizeof(pass))) {
+        snprintf(line, sizeof(line), "Key:%s", pass);
+        volatile char* p = pass;
+        for (size_t i = 0U; i < sizeof(pass); ++i) {
+            p[i] = 0;
+        }
+    } else {
+        snprintf(line, sizeof(line), "Key:Unavailable");
+    }
+    display.drawText(2, 31, line);
+
+    snprintf(line, sizeof(line), "IP:%s (HTTPS)", t.apIp);
+    display.drawText(2, 41, line);
+
+    snprintf(line, sizeof(line), "St:%s Cli:%u/%u", apOn ? "ON" : "OFF",
+             static_cast<unsigned>(t.apClientCount),
+             static_cast<unsigned>(app_config::WIFI_AP_MAX_CLIENTS));
+    display.drawText(2, 51, line);
+
+    display.drawText(2, 62, "SW1:Toggle SW2L:Back");
 }
 
 void MenuManager::renderProvisioningActive(display::IGraphicalDisplay& display) {
@@ -1768,6 +2194,11 @@ void MenuManager::renderBluetoothStatus(display::IGraphicalDisplay& display) {
     display.drawLine(0, 11, 127, 11);
 
     display.setFont(display::DisplayFont::SMALL);
+#if !ENABLE_BLE
+    display.drawText(2, 26, "BLE disabled (WiFi)");
+    display.drawText(2, 62, "SW2L:Back");
+    return;
+#else
     if (bleManager_ == nullptr) {
         display.drawText(2, 26, "BLE unattached");
         display.drawText(2, 62, "SW2L:Back");
@@ -1790,6 +2221,7 @@ void MenuManager::renderBluetoothStatus(display::IGraphicalDisplay& display) {
              bd.resourceRestricted ? "RSTR" : "OK");
     display.drawText(2, 51, line);
     display.drawText(2, 62, "SW1:Home  SW2L:Back");
+#endif
 }
 
 void MenuManager::renderBluetoothPairing(display::IGraphicalDisplay& display) {
@@ -1799,6 +2231,11 @@ void MenuManager::renderBluetoothPairing(display::IGraphicalDisplay& display) {
     display.drawLine(0, 11, 127, 11);
 
     display.setFont(display::DisplayFont::SMALL);
+#if !ENABLE_BLE
+    display.drawText(2, 26, "BLE disabled (WiFi)");
+    display.drawText(2, 62, "SW2L:Back");
+    return;
+#else
     if (bleManager_ == nullptr) {
         display.drawText(2, 26, "BLE unattached");
         display.drawText(2, 62, "SW2L:Back");
@@ -1825,6 +2262,7 @@ void MenuManager::renderBluetoothPairing(display::IGraphicalDisplay& display) {
     snprintf(line, sizeof(line), "Window: %lus", static_cast<unsigned long>(bd.pairingRemainingSec));
     display.drawText(2, 50, line);
     display.drawText(2, 62, "LESC MITM SW2L:Cancel");
+#endif
 }
 
 void MenuManager::renderMaintenanceStatus(display::IGraphicalDisplay& display) {
@@ -1834,6 +2272,11 @@ void MenuManager::renderMaintenanceStatus(display::IGraphicalDisplay& display) {
     display.drawLine(0, 11, 127, 11);
 
     display.setFont(display::DisplayFont::SMALL);
+#if !ENABLE_EXTENDED_DIAGNOSTICS
+    display.drawText(2, 26, "Core alerts in Safety");
+    display.drawText(2, 62, "SW2L:Back");
+    return;
+#else
     if (maintenanceEngine_ == nullptr) {
         display.drawText(2, 26, "Diag unattached");
         display.drawText(2, 62, "SW2L:Back");
@@ -1859,6 +2302,58 @@ void MenuManager::renderMaintenanceStatus(display::IGraphicalDisplay& display) {
              static_cast<unsigned long>(s.eligibleSessionsCount));
     display.drawText(2, 51, line);
     display.drawText(2, 62, "SW1:Home  SW2L:Back");
+#endif
+}
+
+void MenuManager::renderFirmwareStatus(display::IGraphicalDisplay& display) {
+    display.setDrawColor(display::DisplayColor::ON);
+    display.setFont(display::DisplayFont::MEDIUM);
+    display.drawText(2, 9, "Firmware / OTA");
+    display.drawLine(0, 11, 127, 11);
+
+    display.setFont(display::DisplayFont::SMALL);
+    char line[28];
+    snprintf(line, sizeof(line), "Ver:%s %s", FW_VERSION_STRING, FW_RELEASE_CHANNEL);
+    display.drawText(2, 21, line);
+
+    if (firmwareUpdate_ == nullptr) {
+        display.drawText(2, 34, "OTA unattached");
+        display.drawText(2, 62, "SW2L:Back");
+        return;
+    }
+    const ota::FirmwareUpdateStatus st = firmwareUpdate_->getStatus();
+    snprintf(line, sizeof(line), "St:%.14s %u%%", ota::otaStateToStr(st.state),
+             static_cast<unsigned>(st.progressPercent));
+    display.drawText(2, 31, line);
+
+    snprintf(line, sizeof(line), "Slot:%s->%s %s", st.runningSlot, st.targetSlot,
+             st.rollbackSupported ? "RB" : "NO");
+    display.drawText(2, 41, line);
+
+    snprintf(line, sizeof(line), "%.24s", st.lastResultMessage);
+    display.drawText(2, 51, line);
+    display.drawText(2, 62, "SW1:Home  SW2L:Back");
+}
+
+void MenuManager::renderRecoveryMode(display::IGraphicalDisplay& display) {
+    display.setDrawColor(display::DisplayColor::ON);
+    display.setFont(display::DisplayFont::MEDIUM);
+    display.drawText(2, 9, "RECOVERY MODE");
+    display.drawLine(0, 11, 127, 11);
+
+    display.setFont(display::DisplayFont::SMALL);
+    display.drawText(2, 21, "Pump LOCKED OFF");
+    if (firmwareUpdate_ != nullptr) {
+        const ota::RecoveryModeStatus r = firmwareUpdate_->getRecoveryStatus();
+        char line[28];
+        snprintf(line, sizeof(line), "Why:%.18s", ota::recoveryReasonToStr(r.reason));
+        display.drawText(2, 32, line);
+        snprintf(line, sizeof(line), "BootFails:%u",
+                 static_cast<unsigned>(r.consecutiveBootFailures));
+        display.drawText(2, 43, line);
+    }
+    display.drawText(2, 53, "Phys auth / USB recov");
+    display.drawText(2, 63, "SW2L:Security Menu");
 }
 
 }  // namespace ui

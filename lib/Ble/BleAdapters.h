@@ -21,6 +21,9 @@ namespace tankview {
 namespace maintenance {
 class PredictiveMaintenanceEngine;
 }
+namespace ota {
+class FirmwareUpdateManager;
+}
 namespace ble {
 
 // Authoritative service bundle passed into BLE adapters (zero state duplication!)
@@ -35,6 +38,7 @@ struct BleServiceDependencies {
     provisioning::ProvisioningManager*        provisioningManager;
     resources::ResourceManager*               resourceManager;
     maintenance::PredictiveMaintenanceEngine* maintenanceEngine;
+    ota::FirmwareUpdateManager*               firmwareUpdate;
 };
 
 // Encodes live, pump, prediction, safety, fault, network, config & diagnostics telemetry
@@ -56,6 +60,8 @@ public:
                                     BleLogicalMessage& outMsg) const;
     BleErrorCode encodeMaintenanceSummary(uint16_t reqId, uint16_t seq,
                                           BleLogicalMessage& outMsg) const;
+    BleErrorCode encodeFirmwareStatus(uint16_t reqId, uint16_t seq,
+                                      BleLogicalMessage& outMsg) const;
 
 private:
     const BleServiceDependencies& deps_;

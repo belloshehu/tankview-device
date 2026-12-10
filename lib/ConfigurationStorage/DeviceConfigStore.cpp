@@ -245,6 +245,12 @@ StorageResult DeviceConfigStore::decodeSlot(const char* key, DeviceConfiguration
         return StorageResult::CORRUPTED_RECORD;
     }
 
+    // Migrate legacy pre-Phase-18.1 default contrast (0 or 104) to verified crisp ST7567 contrast (200)
+    if (tmp.displayContrast < app_config::DISPLAY_CONTRAST_MIN ||
+        tmp.displayContrast > app_config::DISPLAY_CONTRAST_MAX) {
+        tmp.displayContrast = app_config::DISPLAY_DEFAULT_CONTRAST;
+    }
+
     tmp.primarySensor                 = static_cast<sensors::SensorType>(ps);
     tmp.secondarySensor               = static_cast<sensors::SensorType>(ss);
     tmp.floatConfig.role              = static_cast<sensors::FloatSwitchRole>(fr);

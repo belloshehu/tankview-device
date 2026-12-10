@@ -80,6 +80,10 @@ public:
     bool isInstallationVerified() const override { return installationVerified_; }
     void setInstallationVerified(bool verified) override { installationVerified_ = verified; }
 
+    // Phase 17: Deterministic maintenance/OTA/recovery pump-start inhibit (non-bypassable).
+    void setMaintenanceInhibit(bool active) { maintenanceInhibited_ = active; }
+    bool isMaintenanceInhibited() const { return maintenanceInhibited_; }
+
     // Operator fault acknowledgement (NEVER clears active unsafe condition)
     bool acknowledgeFault(uint32_t faultId);
     size_t acknowledgeAllActiveFaults();
@@ -139,6 +143,7 @@ private:
     bool                                        emergencyStopped_;
     bool                                        inShutdownCallback_;
     bool                                        recoveryPending_;
+    bool                                        maintenanceInhibited_;
     bool                                        lastConfigValid_;
     bool                                        overflowHighActive_;
     bool                                        secondaryFallbackActive_;

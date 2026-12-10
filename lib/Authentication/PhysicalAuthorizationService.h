@@ -17,7 +17,9 @@ enum class PhysicalAuthOperation : uint8_t {
     PHYS_OP_OWNERSHIP_TRANSFER,
     PHYS_OP_CORRUPTION_RECOVERY,
     PHYS_OP_SECURITY_CONFIG,
-    PHYS_OP_BLE_PAIRING
+    PHYS_OP_BLE_PAIRING,
+    PHYS_OP_FIRMWARE_UPDATE,
+    PHYS_OP_FACTORY_RESET
 };
 
 inline const char* physicalOpToStr(PhysicalAuthOperation op) {
@@ -34,6 +36,10 @@ inline const char* physicalOpToStr(PhysicalAuthOperation op) {
             return "SECURITY_CONFIG";
         case PhysicalAuthOperation::PHYS_OP_BLE_PAIRING:
             return "BLE_PAIRING";
+        case PhysicalAuthOperation::PHYS_OP_FIRMWARE_UPDATE:
+            return "FIRMWARE_UPDATE";
+        case PhysicalAuthOperation::PHYS_OP_FACTORY_RESET:
+            return "FACTORY_RESET";
         default:
             return "NONE";
     }

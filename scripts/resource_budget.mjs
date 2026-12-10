@@ -34,9 +34,11 @@ function parsePartitions(csvPath) {
 }
 
 function getElfSections(elfPath) {
+  const homeDir = process.env.HOME || process.env.USERPROFILE || '';
+  const exe = process.platform === 'win32' ? '.exe' : '';
   const tool = path.join(
-    process.env.HOME || '',
-    '.platformio/packages/toolchain-xtensa-esp32/bin/xtensa-esp32-elf-size',
+    homeDir,
+    `.platformio/packages/toolchain-xtensa-esp32/bin/xtensa-esp32-elf-size${exe}`,
   );
   if (!fs.existsSync(tool) || !fs.existsSync(elfPath)) return null;
   const out = execSync(`"${tool}" -A "${elfPath}"`, { encoding: 'utf8' });
@@ -67,8 +69,8 @@ if (fs.existsSync(manifestPath)) {
   webuiStagedBytes = m.totalStagedBytes || 0;
 }
 
-// Application FreeRTOS stacks (measured compile-time config in app_config.h)
-const appTaskStacksBytes = 6 * 4096 + 6144; // 6 app tasks (24 KiB) + esp_http_server (6 KiB) = 30 KiB
+// Application FreeRTOS stacks (measured compile-time config in app_config.h: 5x4 KiB + 6 KiB Network + 6 KiB httpd = 32 KiB)
+const appTaskStacksBytes = 5 * 4096 + 6144 + 6144; // 32,768 B (32.0 KiB)
 const frameworkStacksEstBytes = 28 * 1024;  // Wi-Fi/lwIP/timer/sys_evt/idle (estimated)
 
 // Historical datafs retention calculation (512 KiB datafs; 64 KiB meta reserve; 75% max cap = 384 KiB)
@@ -84,7 +86,7 @@ const retention = {
 const futureProjections = [
   { phase: 'Phase 15 (NimBLE 1.4.3 BLE + GATT)', flashKiB: '+259.56 KiB [MEASURED]', peakDramKiB: '+19.90 KiB static DRAM [MEASURED] (+40-65 KiB runtime est.)', status: 'IMPLEMENTED — fits approved 1,664 KiB app0 (compacted in Phase 16 by -5.53 KiB static DRAM)' },
   { phase: 'Phase 16 (Predictive Maintenance & Diagnostics)', flashKiB: '+18.56 KiB [MEASURED]', peakDramKiB: '+2.66 KiB module (-2.86 KiB net static DRAM with BLE buffer compaction) [MEASURED]', status: 'IMPLEMENTED — fits approved 1,664 KiB app0 (93.02%, 116.19 KiB free; 0 B PSRAM)' },
-  { phase: 'Phase 17 (Security Hardening + OTA)', flashKiB: '35–60 KiB', peakDramKiB: '16–32 KiB (TLS/OTA buf)', status: 'ESTIMATED — fits remaining 116.19 KiB app0; dual 1,664 KiB app0/app1 OTA slots preserved' },
+  { phase: 'Phase 17 (Security Hardening + Signed Dual-Slot OTA)', flashKiB: '+32.9 KiB ELF / +34.6 KiB bin (esp32dev_prod +31.1 KiB ELF) [MEASURED]', peakDramKiB: '+2.64 KiB static DRAM [MEASURED] (+2 KiB streaming chunk reuse)', status: 'IMPLEMENTED — fits dual 1,664 KiB app0/app1 OTA slots (95.43% prod, 76.03 KiB free; 0.43% above 95% soft warning)' },
   { phase: 'Phase 18 (Hardware Validation)', flashKiB: '0–10 KiB', peakDramKiB: '0–2 KiB', status: 'ESTIMATED — temporary bench instrumentation' },
   { phase: 'Phase 19 (Firebase REST Client)', flashKiB: '45–85 KiB', peakDramKiB: '28–48 KiB (outbound TLS)', status: 'ESTIMATED — tight with BLE on 4 MiB / 0 B PSRAM; compile-time profile or mutually exclusive runtime mode recommended' },
 ];

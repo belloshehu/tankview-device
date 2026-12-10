@@ -57,8 +57,10 @@ private:
     static esp_err_t handleScan(httpd_req_t* req);
     static esp_err_t handleConnect(httpd_req_t* req);
     static esp_err_t handleCancel(httpd_req_t* req);
+    static esp_err_t handleLocalAp(httpd_req_t* req);
     static esp_err_t handleResetNet(httpd_req_t* req);
     static esp_err_t handleCaptiveRedirect(httpd_req_t* req);
+    static esp_err_t handleNotFound(httpd_req_t* req, httpd_err_code_t err);
 #endif
 };
 

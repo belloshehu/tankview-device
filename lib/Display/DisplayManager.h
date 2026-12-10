@@ -44,6 +44,14 @@ public:
 
     void forceRefresh() { forceRefresh_ = true; }
 
+    // Phase 18.1: Runtime display contrast & idle sleep timeout control (ST7567 contrast preserved)
+    bool setContrast(uint8_t contrast);
+    uint8_t getContrast() const { return contrast_; }
+    void setSleepTimeoutSec(uint16_t timeoutSec);
+    uint16_t getSleepTimeoutSec() const { return sleepTimeoutSec_; }
+    void wakeDisplay();
+    bool isSleeping() const { return display_.isSleeping(); }
+
     // Consume all pending structured events from ButtonManager (non-blocking).
     size_t processButtonEvents(hal::ButtonManager& buttonManager);
     DisplayNavAction handleButtonEvent(const hal::ButtonEvent& event);
@@ -71,6 +79,9 @@ private:
     hal::TimeMs     recoveryIntervalMs_;
     hal::TimeMs     lastRenderMs_;
     hal::TimeMs     lastRecoveryAttemptMs_;
+    hal::TimeMs     lastActivityMs_;
+    uint8_t         contrast_;
+    uint16_t        sleepTimeoutSec_;
     bool            hasRenderedOnce_;
     bool            forceRefresh_;
 

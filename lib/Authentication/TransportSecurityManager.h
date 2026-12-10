@@ -39,6 +39,10 @@ struct TransportSecurityStatus {
     bool                  secureCookiesRequired;
     uint8_t               maxConcurrentTlsSockets;
     uint32_t              estimatedHeapPerTlsSocketBytes;
+    bool                  secureBootEnabled;
+    bool                  flashEncryptionEnabled;
+    bool                  nvsEncryptionEnabled;
+    char                  certFingerprintSha256[65];
 };
 
 // Evaluates ESP32 HTTPS/WSS readiness & enforces strict no-downgrade rule (Phase 10 Sec 28).
@@ -58,6 +62,11 @@ public:
     void evaluateProvisioningStatus();
     void reportTlsInitResult(bool startedOk);
 
+    // Provisions or rotates per-device PEM certificate + private key into tv_tls (never universal!).
+    bool provisionTlsCredentials(const char* certPem, size_t certLen,
+                                 const char* privKeyPem, size_t keyLen);
+    bool clearTlsCredentials();
+
     // Returns true ONLY if TLS is active OR explicitly running inside isolated host mock test!
     bool areAuthenticatedEndpointsPermitted() const;
     bool shouldSetSecureCookieFlag() const;
@@ -70,6 +79,7 @@ private:
     bool                     certPresent_;
     bool                     keyPresent_;
     TransportSecurityMode    mode_;
+    char                     certFingerprint_[65];
 };
 
 }  // namespace auth

@@ -8,3 +8,10 @@ dashboard/node_modules
 dashboard/dist
 dashboard/.env.local
 mobile-ble-reference/node_modules
+.keys/
+releases/
+*.priv.pem
+*.key.pem
+include/ota_keys_prod.h
+__pycache__/
+*.pyc

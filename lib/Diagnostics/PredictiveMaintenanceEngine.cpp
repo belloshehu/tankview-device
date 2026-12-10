@@ -1,3 +1,6 @@
+#include "feature_config.h"
+#if ENABLE_EXTENDED_DIAGNOSTICS
+
 #include "PredictiveMaintenanceEngine.h"
 
 #include <math.h>
@@ -1007,3 +1010,5 @@ bool PredictiveMaintenanceEngine::popPendingNotification(DiagnosticNotificationE
 
 }  // namespace maintenance
 }  // namespace tankview
+
+#endif  // ENABLE_EXTENDED_DIAGNOSTICS

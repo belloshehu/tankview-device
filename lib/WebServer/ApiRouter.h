@@ -8,6 +8,7 @@
 #include "AuthTypes.h"
 #include "EnergyEstimator.h"
 #include "HistoricalRecord.h"
+#include "feature_config.h"
 
 namespace tankview {
 namespace hal { class IClock; }
@@ -23,7 +24,11 @@ namespace sensors { class SensorManager; }
 namespace config { class SensorConfigurationService; }
 namespace pump { class PumpController; }
 namespace safety { class SafetyManager; }
-namespace storage { class StorageManager; }
+namespace storage {
+class StorageManager;
+class FactoryResetManager;
+}
+namespace ota { class FirmwareUpdateManager; }
 namespace prediction { class PredictionEngine; }
 namespace network { class WiFiManager; }
 namespace timesvc { class TimeService; }
@@ -36,6 +41,7 @@ class ApplicationCoordinator;
 }
 namespace ble { class BleManager; }
 namespace maintenance { class PredictiveMaintenanceEngine; }
+namespace display { class DisplayManager; }
 
 namespace api {
 
@@ -61,6 +67,9 @@ struct ApiServiceDeps {
     resources::ApplicationCoordinator*        appCoordinator;
     ble::BleManager*                          bleManager;
     maintenance::PredictiveMaintenanceEngine* maintenanceEngine;
+    ota::FirmwareUpdateManager*               firmwareUpdate;
+    storage::FactoryResetManager*             factoryReset;
+    display::DisplayManager*                  displayManager;
 };
 
 // Centralized /api/v1 REST router, request validator & 41-endpoint dispatcher (Phase 9 Sec 5-22).
@@ -72,7 +81,9 @@ public:
     void handleRequest(const ApiRequest& req, ApiResponse& resp);
 
     bool isCalibrationSessionActive() const;
+#if !ENABLE_WEB_READONLY_MONITOR
     const CalibrationSession& getCalibrationSession() const { return calSession_; }
+#endif
 
     uint32_t getTotalRequests() const { return totalRequests_; }
     uint32_t getValidationErrors() const { return validationErrors_; }
@@ -89,6 +100,11 @@ private:
     void handleGetDevice(const ApiRequest& req, ApiResponse& resp);
     void handleGetCapabilities(const ApiRequest& req, ApiResponse& resp);
     void handleGetStatus(const ApiRequest& req, ApiResponse& resp);
+    void handleGetPublicHome(const ApiRequest& req, ApiResponse& resp);
+    void handleGetPublicStatus(const ApiRequest& req, ApiResponse& resp);
+    void handleGetDisplayConfig(const ApiRequest& req, ApiResponse& resp);
+    void handlePutDisplayConfig(const ApiRequest& req, ApiResponse& resp,
+                                const security::AuthContext& auth);
 
     void handleGetSensors(const ApiRequest& req, ApiResponse& resp);
     void handleGetSensorsStatus(const ApiRequest& req, ApiResponse& resp);
@@ -147,6 +163,8 @@ private:
                                const security::AuthContext& auth);
     void handlePostNetworkReconnect(const ApiRequest& req, ApiResponse& resp,
                                     const security::AuthContext& auth);
+    void handlePutNetworkMode(const ApiRequest& req, ApiResponse& resp,
+                              const security::AuthContext& auth);
     void handleGetSystemHealth(const ApiRequest& req, ApiResponse& resp);
     void handleGetSystemTasks(const ApiRequest& req, ApiResponse& resp);
     void handleGetSystemStorage(const ApiRequest& req, ApiResponse& resp);
@@ -159,6 +177,15 @@ private:
     bool dispatchAuthAndUserRoutes(const char* sub, const ApiRequest& req, ApiResponse& resp);
     bool dispatchDiagnosticsAndMaintenanceRoutes(const char* sub, const ApiRequest& req,
                                                  ApiResponse& resp);
+    bool dispatchFirmwareAndSecurityRoutes(const char* sub, const ApiRequest& req,
+                                           ApiResponse& resp);
+public:
+    // Called by Esp32HttpServerTransport dedicated streaming handler for POST /api/v1/firmware/upload
+    bool handleStreamingFirmwareChunk(const security::RequestIdentity& id, size_t totalBytes,
+                                      const uint8_t* chunk, size_t chunkLen, bool isFirst,
+                                      bool isLast, uint16_t& outHttpStatus, char* outJson,
+                                      size_t outJsonCap);
+private:
     void handleGetAuthStatus(const ApiRequest& req, ApiResponse& resp);
     void handleGetAuthSetupStatus(const ApiRequest& req, ApiResponse& resp);
     void handlePostAuthSetup(const ApiRequest& req, ApiResponse& resp);
@@ -181,6 +208,7 @@ private:
                                  const security::AuthContext& auth, const char* targetSessionId);
     void handlePostAuthRecovery(const ApiRequest& req, ApiResponse& resp);
     void handlePostAuthOwnershipTransfer(const ApiRequest& req, ApiResponse& resp);
+#if ENABLE_MULTI_USER_MANAGEMENT
     void handleGetUsers(const ApiRequest& req, ApiResponse& resp);
     void handlePostUsers(const ApiRequest& req, ApiResponse& resp,
                          const security::AuthContext& auth);
@@ -193,15 +221,18 @@ private:
                                      const security::AuthContext& auth, uint32_t targetId);
     void handlePostUserSessionsRevoke(const ApiRequest& req, ApiResponse& resp,
                                       const security::AuthContext& auth, uint32_t targetId);
+#endif
     void handleGetSecurityAudit(const ApiRequest& req, ApiResponse& resp);
 
     ApiServiceDeps                    deps_;
+#if !ENABLE_WEB_READONLY_MONITOR
     CalibrationSession                calSession_;
     uint32_t                          calSessionSeq_;
     stats::EnergyEstimationConfig     energyConfig_;
+    storage::HistoricalRecordEnvelope histChunk_[5];
+#endif
     uint32_t                          totalRequests_;
     uint32_t                          validationErrors_;
-    storage::HistoricalRecordEnvelope histChunk_[5];
 };
 
 }  // namespace api

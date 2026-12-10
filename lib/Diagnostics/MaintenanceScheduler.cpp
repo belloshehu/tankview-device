@@ -1,3 +1,6 @@
+#include "feature_config.h"
+#if ENABLE_EXTENDED_DIAGNOSTICS
+
 #include "MaintenanceScheduler.h"
 
 #include <stdio.h>
@@ -280,3 +283,5 @@ bool MaintenanceScheduler::isPostMaintenanceVerificationPending() const {
 
 }  // namespace maintenance
 }  // namespace tankview
+
+#endif  // ENABLE_EXTENDED_DIAGNOSTICS

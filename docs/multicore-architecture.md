@@ -71,3 +71,13 @@ flowchart TB
 - **Zero Graphics / Chart Workload on ESP32**: `AnimatedTank`, `PumpVisualization`, `WaterFlowPipe`, `LiveWaterLevelChart`, and `FloatTransitionTimeline` execute 100% in the browser compositor (`transform`/`opacity` CSS animations + pure SVG), adding zero FreeRTOS tasks and zero Core 1 workload.
 - **Unchanged Telemetry Publication Cadence**: Smooth tank water-level transitions (`650 ms` CSS transform) and local 1 Hz runtime display ticks interpolate visually in the browser without increasing ESP32 WebSocket publication rates or competing with Core 1 safety/sensing loops.
 - **Additive Read-Only API Enrichment (`DEC-P12-01`)**: Exposing `tank.geometry`, `waterDepthPct`, `waterVolumePct`, `minPossibleLevelPct`, `maxPossibleLevelPct`, `discreteStepId`, `floatControlMode`, and `installationVerified` on Core 0 reads existing immutable Core 1 snapshot/config fields with `+0 B` static DRAM overhead.
+
+
+---
+
+## Phase 17 Multicore & Flash Write Discipline (2026-12-05)
+
+- **Zero New FreeRTOS Tasks**: `FirmwareUpdateManager`, `BootValidationManager`, `FirmwareRecoveryManager`, `ConfigurationMigrationManager`, `FactoryResetManager`, and `ProductionLogger` execute strictly inside existing Core 0 `NetworkTask` and `esp_http_server` (`httpd`) callbacks.
+- **Core 1 Isolation Preserved**: `ControlSafety` remains exclusively pinned to Core 1 (Priority 4, TWDT-subscribed) with `PumpController` held in `CONFIGURATION_PENDING` / `maintenanceInhibited_` (`GPIO25` OFF) before any OTA flash erase or write starts.
+- **Dual-Core SPI Flash Cache Consideration**: ESP32 SPI flash writes briefly pause flash cache across both cores. `Esp32OtaPartitionAdapter` uses `OTA_WITH_SEQUENTIAL_WRITES` (progressive per-sector erase rather than a single multi-second full-partition erase), and `Esp32HttpServerTransport::handleFirmwareUploadRequest()` streams `2,048 B` chunks with cooperative `vTaskDelay(1)` yields every 4 chunks while BLE and WebSockets are paused by `UpdateSafetyPolicy`.
+- **Corrected Stack Inventory**: `5 × 4,096 B` + `6,144 B` (`NetworkTask`) + `6,144 B` (`httpd`) = **`32,768 B` (`32.00 KiB`)** total app + HTTP task stacks.

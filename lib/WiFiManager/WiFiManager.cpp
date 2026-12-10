@@ -65,6 +65,7 @@ WiFiManager::WiFiManager(IWiFiDriver& driver, const hal::IClock& clock,
       consecutiveFailures_(0U),
       authFailureHalted_(false),
       everConnectedWithCurrentCreds_(false),
+      fallbackApActive_(false),
       lastDisconnectReason_(WiFiDisconnectReason::REASON_NONE),
       lastRawDisconnectCode_(0U),
       lastDisconnectIntentional_(false),
@@ -117,6 +118,7 @@ NetworkConfigLoadReport WiFiManager::init() {
     }
     driver_.setHostname(identity_.getHostname());
     initialized_                  = true;
+    fallbackApActive_             = false;
     everConnectedWithCurrentCreds_ =
         (cfg_.hasStaCredentials && cfg_.lastConnectedSsid[0] != '\0' &&
          strcmp(cfg_.lastConnectedSsid, cfg_.staSsid) == 0);
@@ -124,37 +126,48 @@ NetworkConfigLoadReport WiFiManager::init() {
 
     const hal::TimeMs nowMs = clock_.millis();
     if (cfg_.operatingMode == WiFiOperatingMode::WIFI_DISABLED) {
+        driver_.disconnectSta();
+        driver_.stopSoftAp();
         driver_.setMode(WiFiOperatingMode::WIFI_DISABLED);
         state_    = NetworkState::NET_DISABLED;
         staState_ = StaLinkState::STA_OFF;
         apState_  = ApLinkState::AP_OFF;
-    } else if (cfg_.operatingMode == WiFiOperatingMode::ACCESS_POINT) {
-        char apPass[16];
-        configStore_.getOrCreateDeviceApPassword(apPass, sizeof(apPass));
-        driver_.setMode(WiFiOperatingMode::ACCESS_POINT);
-        driver_.startSoftAp(identity_.getApSsid(), apPass, cfg_.apIp, cfg_.apSubnet, cfg_.apChannel,
-                            cfg_.apMaxClients);
+    } else if (cfg_.operatingMode == WiFiOperatingMode::ACCESS_POINT ||
+               (cfg_.operatingMode == WiFiOperatingMode::AP_STATION && !cfg_.hasStaCredentials)) {
+        driver_.disconnectSta();
+        startProtectedLocalAp(cfg_.operatingMode == WiFiOperatingMode::AP_STATION
+                                  ? WiFiOperatingMode::AP_STATION
+                                  : WiFiOperatingMode::ACCESS_POINT);
         state_    = NetworkState::NET_ACCESS_POINT_ACTIVE;
-        staState_ = StaLinkState::STA_OFF;
-        apState_  = ApLinkState::AP_LOCAL_ACTIVE;
+        staState_ = cfg_.operatingMode == WiFiOperatingMode::AP_STATION
+                        ? StaLinkState::STA_IDLE
+                        : StaLinkState::STA_OFF;
     } else if (!cfg_.hasStaCredentials) {
+        driver_.stopSoftAp();
         driver_.setMode(WiFiOperatingMode::STATION);
         state_    = NetworkState::NET_UNPROVISIONED;
         staState_ = StaLinkState::STA_IDLE;
         apState_  = ApLinkState::AP_OFF;
     } else {
-        const WiFiOperatingMode targetMode =
+        // On domestic Wi-Fi-only production builds (~110 KiB free heap, no BLE), keep the
+        // WPA2-protected TankView-<ID> SoftAP discoverable alongside STA (AP+STA) unless the
+        // user explicitly selected STA-only (NEVER_AUTO_AP).
+        const bool keepLocalAp =
             (cfg_.operatingMode == WiFiOperatingMode::AP_STATION &&
              cfg_.apPolicy == ApAvailabilityPolicy::EXPLICIT_LOCAL_AP)
-                ? WiFiOperatingMode::AP_STATION
-                : WiFiOperatingMode::STATION;
-        driver_.setMode(targetMode);
-        if (targetMode == WiFiOperatingMode::AP_STATION) {
-            char apPass[16];
-            configStore_.getOrCreateDeviceApPassword(apPass, sizeof(apPass));
-            driver_.startSoftAp(identity_.getApSsid(), apPass, cfg_.apIp, cfg_.apSubnet,
-                                cfg_.apChannel, cfg_.apMaxClients);
-            apState_ = ApLinkState::AP_LOCAL_ACTIVE;
+#if TANKVIEW_PROD_BUILD && !ENABLE_BLE
+            || (cfg_.operatingMode == WiFiOperatingMode::STATION &&
+                cfg_.apPolicy == ApAvailabilityPolicy::PROVISIONING_ONLY)
+#endif
+            ;
+        const WiFiOperatingMode targetMode =
+            keepLocalAp ? WiFiOperatingMode::AP_STATION : WiFiOperatingMode::STATION;
+        if (targetMode == WiFiOperatingMode::STATION) {
+            driver_.stopSoftAp();
+            apState_ = ApLinkState::AP_OFF;
+            driver_.setMode(WiFiOperatingMode::STATION);
+        } else {
+            startProtectedLocalAp(WiFiOperatingMode::AP_STATION);
         }
         state_          = NetworkState::NET_CONNECTING;
         staState_       = StaLinkState::STA_CONNECTING;
@@ -202,6 +215,34 @@ bool WiFiManager::popEvent(NetworkEvent& outEvt) {
     return true;
 }
 
+bool WiFiManager::startProtectedLocalAp(WiFiOperatingMode radioMode) {
+    char apPass[16];
+    configStore_.getOrCreateDeviceApPassword(apPass, sizeof(apPass));
+    driver_.setMode(radioMode);
+    const bool ok = driver_.startSoftAp(identity_.getApSsid(), apPass, cfg_.apIp, cfg_.apSubnet,
+                                        cfg_.apChannel, cfg_.apMaxClients);
+    volatile char* p = apPass;
+    for (size_t i = 0U; i < sizeof(apPass); ++i) {
+        p[i] = 0;
+    }
+    if (ok) {
+        apState_ = ApLinkState::AP_LOCAL_ACTIVE;
+    }
+    return ok;
+}
+
+void WiFiManager::stopFallbackApIfIdle() {
+    if (!fallbackApActive_ || cfg_.operatingMode != WiFiOperatingMode::STATION ||
+        staState_ != StaLinkState::STA_CONNECTED) {
+        return;
+    }
+    if (driver_.getSoftApClientCount() == 0U) {
+        driver_.stopSoftApPreservingSta();
+        apState_          = ApLinkState::AP_OFF;
+        fallbackApActive_ = false;
+    }
+}
+
 void WiFiManager::scheduleReconnect(hal::TimeMs nowMs, WiFiDisconnectReason reason) {
     lastDisconnectReason_ = reason;
     if (consecutiveFailures_ < 255U) {
@@ -215,6 +256,17 @@ void WiFiManager::scheduleReconnect(hal::TimeMs nowMs, WiFiDisconnectReason reas
         state_                  = NetworkState::NET_PROVISIONING;
         staState_               = StaLinkState::STA_FAILED;
         return;
+    }
+
+    // If STA cannot reach the saved router in STATION mode, activate the unique-password
+    // WPA2-protected TankView-<ID> SoftAP (NEVER an open hotspot) so the device remains
+    // locally discoverable while STA continues background retries.
+    if (cfg_.operatingMode == WiFiOperatingMode::STATION &&
+        cfg_.apPolicy != ApAvailabilityPolicy::NEVER_AUTO_AP &&
+        apState_ == ApLinkState::AP_OFF && consecutiveFailures_ >= 1U) {
+        if (startProtectedLocalAp(WiFiOperatingMode::AP_STATION)) {
+            fallbackApActive_ = true;
+        }
     }
 
     // Section 14: Avoid hammering router with confirmed invalid credentials,
@@ -277,6 +329,7 @@ void WiFiManager::processDriverEvents(hal::TimeMs nowMs) {
                 } else {
                     state_                         = NetworkState::NET_CONNECTED;
                     everConnectedWithCurrentCreds_ = true;
+                    stopFallbackApIfIdle();
                 }
                 pushEvent(de.type, nowMs);
                 break;
@@ -371,6 +424,7 @@ void WiFiManager::processDriverEvents(hal::TimeMs nowMs) {
             case NetworkEventType::EVT_AP_CLIENT_CONNECTED:
             case NetworkEventType::EVT_AP_CLIENT_DISCONNECTED:
                 pushEvent(de.type, nowMs);
+                stopFallbackApIfIdle();
                 break;
 
             default:
@@ -448,11 +502,12 @@ void WiFiManager::tick() {
         state_          = NetworkState::NET_CONNECTING;
         staState_       = StaLinkState::STA_CONNECTING;
         connectStartMs_ = nowMs;
-        driver_.setMode(
+        const bool keepApDuringRetry =
+            fallbackApActive_ || (apState_ == ApLinkState::AP_LOCAL_ACTIVE) ||
             (cfg_.operatingMode == WiFiOperatingMode::AP_STATION &&
-             cfg_.apPolicy == ApAvailabilityPolicy::EXPLICIT_LOCAL_AP)
-                ? WiFiOperatingMode::AP_STATION
-                : WiFiOperatingMode::STATION);
+             cfg_.apPolicy == ApAvailabilityPolicy::EXPLICIT_LOCAL_AP);
+        driver_.setMode(keepApDuringRetry ? WiFiOperatingMode::AP_STATION
+                                          : WiFiOperatingMode::STATION);
         driver_.startStaConnect(cfg_.staSsid, cfg_.staPassword,
                                 cfg_.staticIp.enabled ? &cfg_.staticIp : nullptr);
     } else if (state_ == NetworkState::NET_CONNECTION_FAILED && authFailureHalted_ &&
@@ -465,7 +520,12 @@ void WiFiManager::tick() {
         state_          = NetworkState::NET_CONNECTING;
         staState_       = StaLinkState::STA_CONNECTING;
         connectStartMs_ = nowMs;
-        driver_.setMode(WiFiOperatingMode::STATION);
+        const bool keepApDuringRetry =
+            fallbackApActive_ || (apState_ == ApLinkState::AP_LOCAL_ACTIVE) ||
+            (cfg_.operatingMode == WiFiOperatingMode::AP_STATION &&
+             cfg_.apPolicy == ApAvailabilityPolicy::EXPLICIT_LOCAL_AP);
+        driver_.setMode(keepApDuringRetry ? WiFiOperatingMode::AP_STATION
+                                          : WiFiOperatingMode::STATION);
         driver_.startStaConnect(cfg_.staSsid, cfg_.staPassword,
                                 cfg_.staticIp.enabled ? &cfg_.staticIp : nullptr);
     }
@@ -485,6 +545,10 @@ void WiFiManager::refreshAvailability() {
         } else {
             availability_ = NetworkAvailability::LOCAL_IP_ASSIGNED;
         }
+        return;
+    }
+    if (apState_ == ApLinkState::AP_LOCAL_ACTIVE) {
+        availability_ = NetworkAvailability::LOCAL_IP_ASSIGNED;
         return;
     }
     if (staState_ == StaLinkState::STA_ASSOCIATED_NO_IP) {
@@ -549,6 +613,74 @@ bool WiFiManager::exitProvisioningAp(bool preserveConnectedSta) {
     }
     refreshAvailability();
     return true;
+}
+
+bool WiFiManager::enableLocalAccessPointMode() {
+    TV_WIFI_LOCK();
+    if (!initialized_) {
+        return false;
+    }
+    candidateTestActive_    = false;
+    candidateTestSucceeded_ = false;
+    candidateTestFailed_    = false;
+    provRemainingSec_       = 0UL;
+
+    // Keep active SoftAP alive so connected client does not drop during portal -> dashboard handoff.
+    if (apState_ != ApLinkState::AP_PROVISIONING_ACTIVE &&
+        apState_ != ApLinkState::AP_LOCAL_ACTIVE) {
+        char apPass[16];
+        configStore_.getOrCreateDeviceApPassword(apPass, sizeof(apPass));
+        driver_.setMode(WiFiOperatingMode::ACCESS_POINT);
+        const bool ok = driver_.startSoftAp(identity_.getApSsid(), apPass, cfg_.apIp, cfg_.apSubnet,
+                                            cfg_.apChannel, cfg_.apMaxClients);
+        volatile char* p = apPass;
+        for (size_t i = 0U; i < sizeof(apPass); ++i) {
+            p[i] = 0;
+        }
+        if (!ok) {
+            return false;
+        }
+    }
+
+    cfg_.operatingMode = WiFiOperatingMode::ACCESS_POINT;
+    cfg_.apPolicy      = ApAvailabilityPolicy::EXPLICIT_LOCAL_AP;
+    ++cfg_.networkConfigRevision;
+    configStore_.save(cfg_);
+
+    state_    = NetworkState::NET_ACCESS_POINT_ACTIVE;
+    staState_ = StaLinkState::STA_OFF;
+    apState_  = ApLinkState::AP_LOCAL_ACTIVE;
+    refreshAvailability();
+    return true;
+}
+
+bool WiFiManager::toggleStandaloneAp() {
+    TV_WIFI_LOCK();
+    if (!initialized_) {
+        return false;
+    }
+    if (apState_ == ApLinkState::AP_LOCAL_ACTIVE) {
+        // Deactivate direct AP: fall back to saved STA (with explicit NEVER_AUTO_AP) if
+        // credentials exist, else Wi-Fi OFF
+        cfg_.operatingMode =
+            cfg_.hasStaCredentials ? WiFiOperatingMode::STATION : WiFiOperatingMode::WIFI_DISABLED;
+        cfg_.apPolicy = cfg_.hasStaCredentials ? ApAvailabilityPolicy::NEVER_AUTO_AP
+                                               : ApAvailabilityPolicy::PROVISIONING_ONLY;
+        ++cfg_.networkConfigRevision;
+        configStore_.save(cfg_);
+        init();
+        return true;
+    }
+    return enableLocalAccessPointMode();
+}
+
+bool WiFiManager::getDeviceApPasswordForGlcd(char* outBuf, size_t maxLen) {
+    TV_WIFI_LOCK();
+    if (outBuf == nullptr || maxLen < 11U) {
+        return false;
+    }
+    return configStore_.getOrCreateDeviceApPassword(outBuf, maxLen) ==
+           storage::StorageResult::SUCCESS;
 }
 
 bool WiFiManager::beginCandidateStaTest(const char* ssid, const char* password) {
@@ -691,17 +823,37 @@ NetworkCommandResult WiFiManager::executeCommand(const NetworkCommand& cmd) {
             return {NetworkCommandResultCode::RES_ACCEPTED, "wifi_disabled"};
 
         case NetworkCommandType::ENABLE_WIFI:
-            cfg_.operatingMode = WiFiOperatingMode::STATION;
+            cfg_.operatingMode = cfg_.hasStaCredentials ? WiFiOperatingMode::STATION
+                                                        : WiFiOperatingMode::ACCESS_POINT;
+            if (cfg_.operatingMode == WiFiOperatingMode::ACCESS_POINT) {
+                cfg_.apPolicy = ApAvailabilityPolicy::EXPLICIT_LOCAL_AP;
+            }
             ++cfg_.networkConfigRevision;
             configStore_.save(cfg_);
             init();
             return {NetworkCommandResultCode::RES_ACCEPTED, "wifi_enabled"};
 
         case NetworkCommandType::SET_WIFI_MODE:
+            if (cmd.ssid[0] != '\0' || cmd.password[0] != '\0') {
+                if (!NetworkConfigStore::validateStaCredentials(cmd.ssid, cmd.password)) {
+                    return {NetworkCommandResultCode::RES_REJECTED_INVALID_ARG, "invalid_creds"};
+                }
+                strncpy(cfg_.staSsid, cmd.ssid, sizeof(cfg_.staSsid) - 1U);
+                cfg_.staSsid[sizeof(cfg_.staSsid) - 1U] = '\0';
+                strncpy(cfg_.staPassword, cmd.password, sizeof(cfg_.staPassword) - 1U);
+                cfg_.staPassword[sizeof(cfg_.staPassword) - 1U] = '\0';
+                cfg_.hasStaCredentials = true;
+                authFailureHalted_     = false;
+                consecutiveFailures_   = 0U;
+            }
             cfg_.operatingMode = cmd.targetMode;
             if (cmd.targetMode == WiFiOperatingMode::ACCESS_POINT ||
                 cmd.targetMode == WiFiOperatingMode::AP_STATION) {
                 cfg_.apPolicy = ApAvailabilityPolicy::EXPLICIT_LOCAL_AP;
+            } else if (cmd.targetMode == WiFiOperatingMode::STATION) {
+                cfg_.apPolicy = ApAvailabilityPolicy::NEVER_AUTO_AP;
+            } else {
+                cfg_.apPolicy = ApAvailabilityPolicy::PROVISIONING_ONLY;
             }
             ++cfg_.networkConfigRevision;
             configStore_.save(cfg_);
@@ -711,14 +863,20 @@ NetworkCommandResult WiFiManager::executeCommand(const NetworkCommand& cmd) {
         case NetworkCommandType::START_SCAN:
             return requestAsyncScan();
 
-        case NetworkCommandType::CONNECT_NETWORK:
+        case NetworkCommandType::CONNECT_NETWORK: {
             if (!NetworkConfigStore::validateStaCredentials(cmd.ssid, cmd.password)) {
                 return {NetworkCommandResultCode::RES_REJECTED_INVALID_ARG, "invalid_creds"};
             }
+            const WiFiOperatingMode nextMode =
+                (cfg_.operatingMode == WiFiOperatingMode::AP_STATION)
+                    ? WiFiOperatingMode::AP_STATION
+                    : WiFiOperatingMode::STATION;
             strncpy(cfg_.staSsid, cmd.ssid, sizeof(cfg_.staSsid) - 1U);
+            cfg_.staSsid[sizeof(cfg_.staSsid) - 1U] = '\0';
             strncpy(cfg_.staPassword, cmd.password, sizeof(cfg_.staPassword) - 1U);
+            cfg_.staPassword[sizeof(cfg_.staPassword) - 1U] = '\0';
             cfg_.hasStaCredentials = true;
-            cfg_.operatingMode     = WiFiOperatingMode::STATION;
+            cfg_.operatingMode     = nextMode;
             ++cfg_.networkConfigRevision;
             configStore_.save(cfg_);
             authFailureHalted_             = false;
@@ -728,10 +886,11 @@ NetworkCommandResult WiFiManager::executeCommand(const NetworkCommand& cmd) {
             state_                         = NetworkState::NET_CONNECTING;
             staState_                      = StaLinkState::STA_CONNECTING;
             connectStartMs_                = nowMs;
-            driver_.setMode(WiFiOperatingMode::STATION);
+            driver_.setMode(nextMode);
             driver_.startStaConnect(cfg_.staSsid, cfg_.staPassword,
                                     cfg_.staticIp.enabled ? &cfg_.staticIp : nullptr);
             return {NetworkCommandResultCode::RES_ACCEPTED, "connecting"};
+        }
 
         case NetworkCommandType::DISCONNECT_NETWORK:
             lastDisconnectReason_      = WiFiDisconnectReason::REASON_USER_REQUESTED;
@@ -792,6 +951,7 @@ NetworkTelemetrySnapshot WiFiManager::getTelemetrySnapshot() const {
     const hal::TimeMs nowMs   = clock_.millis();
     t.wifiEnabled             = (state_ != NetworkState::NET_DISABLED);
     t.configuredMode          = cfg_.operatingMode;
+    t.apPolicy                = cfg_.apPolicy;
     t.networkState            = state_;
     t.staState                = staState_;
     t.apState                 = apState_;

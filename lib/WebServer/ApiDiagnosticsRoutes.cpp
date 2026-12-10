@@ -1,18 +1,25 @@
 #include "ApiRouter.h"
+#include "feature_config.h"
 
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "ApiResponse.h"
+
+#if ENABLE_EXTENDED_DIAGNOSTICS && !ENABLE_WEB_READONLY_MONITOR
+#include <stdio.h>
+#include <stdlib.h>
+
 #include "JsonCodec.h"
 #include "PredictiveMaintenanceEngine.h"
 #include "RateLimiter.h"
 #include "SafetyManager.h"
 #include "TimeService.h"
+#endif
 
 namespace tankview {
 namespace api {
+
+#if ENABLE_EXTENDED_DIAGNOSTICS && !ENABLE_WEB_READONLY_MONITOR
 
 namespace {
 
@@ -76,9 +83,14 @@ bool ApiRouter::dispatchDiagnosticsAndMaintenanceRoutes(const char* sub, const A
                         req.method == HttpMethod::HTTP_M_PUT ||
                         req.method == HttpMethod::HTTP_M_PATCH);
 
+#if TANKVIEW_PROD_BUILD
+    const security::EndpointAccessLevel accessLevel =
+        security::EndpointAccessLevel::ACCESS_ADMINISTRATOR;
+#else
     const security::EndpointAccessLevel accessLevel =
         isMut ? security::EndpointAccessLevel::ACCESS_AUTHENTICATED
               : security::EndpointAccessLevel::ACCESS_PUBLIC;
+#endif
     if (!ensureAuthAndRate(
             req, resp, accessLevel, isMut,
             isMut ? ratelimit::RateLimitCategory::RL_CONFIG_MUTATION
@@ -406,6 +418,29 @@ bool ApiRouter::dispatchDiagnosticsAndMaintenanceRoutes(const char* sub, const A
     ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Unsupported method", reqId);
     return true;
 }
+
+#elif !ENABLE_WEB_READONLY_MONITOR  // !ENABLE_EXTENDED_DIAGNOSTICS
+
+bool ApiRouter::dispatchDiagnosticsAndMaintenanceRoutes(const char* sub, const ApiRequest& req,
+                                                        ApiResponse& resp) {
+    if (strncmp(sub, "/diagnostics", 12U) != 0 && strncmp(sub, "/maintenance", 12U) != 0) {
+        return false;
+    }
+    ApiResponseHelper::writeError(
+        resp, 501U, "FEATURE_DISABLED_IN_PROFILE",
+        "Extended predictive maintenance diagnostics are disabled in this production profile",
+        req.identity.requestId);
+    return true;
+}
+
+#else
+
+bool ApiRouter::dispatchDiagnosticsAndMaintenanceRoutes(const char*, const ApiRequest&,
+                                                        ApiResponse&) {
+    return false;
+}
+
+#endif  // ENABLE_EXTENDED_DIAGNOSTICS
 
 }  // namespace api
 }  // namespace tankview

@@ -34,6 +34,7 @@ SafetyManager::SafetyManager(const hal::IClock& clock, const sensors::SensorMana
       emergencyStopped_(false),
       inShutdownCallback_(false),
       recoveryPending_(false),
+      maintenanceInhibited_(false),
       lastConfigValid_(true),
       overflowHighActive_(false),
       secondaryFallbackActive_(false),
@@ -811,7 +812,7 @@ SafetyAuthorizationResult SafetyManager::authorizeStart(
         state_ == SafetyState::SHUTDOWN_REQUIRED || faultManager_.hasActiveLockoutFault()) {
         return {false, SafetyRejectionReason::FAULT_LOCKOUT_ACTIVE};
     }
-    if (ctx.configInProgress) {
+    if (ctx.configInProgress || maintenanceInhibited_) {
         return {false, SafetyRejectionReason::CONFIGURATION_IN_PROGRESS};
     }
     if (!ctx.configValid || !lastConfigValid_) {
@@ -872,7 +873,7 @@ SafetyAuthorizationResult SafetyManager::authorizeContinueRunning(
         state_ == SafetyState::SHUTDOWN_REQUIRED || faultManager_.hasActiveLockoutFault()) {
         return {false, SafetyRejectionReason::FAULT_LOCKOUT_ACTIVE};
     }
-    if (ctx.configInProgress) {
+    if (ctx.configInProgress || maintenanceInhibited_) {
         return {false, SafetyRejectionReason::CONFIGURATION_IN_PROGRESS};
     }
     if (!ctx.configValid || !lastConfigValid_) {

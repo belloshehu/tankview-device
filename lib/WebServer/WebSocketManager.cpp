@@ -10,6 +10,41 @@
 namespace tankview {
 namespace ws {
 
+#if !ENABLE_WEBSOCKET
+
+WebSocketManager::WebSocketManager(const hal::IClock& clock, security::SecurityMiddleware& security,
+                                   ratelimit::RateLimiter& rateLimiter)
+    : clock_(clock),
+      security_(security),
+      rateLimiter_(rateLimiter),
+      sink_(nullptr),
+      authManager_(nullptr),
+      sequence_(0UL),
+      totalConnections_(0UL),
+      rejectedAuth_(0UL),
+      rejectedLimit_(0UL),
+      messagesPublished_(0UL),
+      messagesDropped_(0UL),
+      slowEvicted_(0UL),
+      idleDisconnected_(0UL) {}
+
+uint16_t WebSocketManager::handleConnect(int, const security::RequestIdentity&) { return 404U; }
+void WebSocketManager::handleDisconnect(int) {}
+void WebSocketManager::handleIncomingText(int, const char*, size_t,
+                                          const telemetry::AggregatedTelemetrySnapshot&) {}
+void WebSocketManager::publishTelemetryMask(const telemetry::AggregatedTelemetrySnapshot&,
+                                            const telemetry::TelemetryPublishMask&) {}
+void WebSocketManager::publishCommandResult(const commands::CommandResultRecord&,
+                                            const telemetry::AggregatedTelemetrySnapshot&) {}
+void WebSocketManager::tick(const telemetry::AggregatedTelemetrySnapshot&) {}
+void WebSocketManager::disconnectAll() {}
+WsServerStats WebSocketManager::getStats() const { return WsServerStats{}; }
+size_t WebSocketManager::getActiveClientCount() const { return 0U; }
+bool WebSocketManager::isClientConnected(int) const { return false; }
+uint32_t WebSocketManager::getClientSubscriptionMask(int) const { return 0UL; }
+
+#else
+
 WebSocketManager::WebSocketManager(const hal::IClock& clock, security::SecurityMiddleware& security,
                                    ratelimit::RateLimiter& rateLimiter)
     : clock_(clock),
@@ -283,6 +318,23 @@ void WebSocketManager::handleIncomingText(int clientFd, const char* payload, siz
                 continue;
             }
             if (isSub) {
+#if TANKVIEW_PROD_BUILD
+                // Phase 18.1: Trim non-essential high-churn WebSocket topics in domestic prod
+                const bool prodAllowedTopic =
+                    (t == WsTopic::TOPIC_DEVICE_STATUS ||
+                     t == WsTopic::TOPIC_SENSOR_MEASUREMENT ||
+                     t == WsTopic::TOPIC_SENSOR_HEALTH ||
+                     t == WsTopic::TOPIC_PUMP_STATUS ||
+                     t == WsTopic::TOPIC_SAFETY_STATUS ||
+                     t == WsTopic::TOPIC_FAULT_ACTIVE ||
+                     t == WsTopic::TOPIC_COMMAND_RESULT ||
+                     t == WsTopic::TOPIC_PREDICTION_ESTIMATE);
+                if (!prodAllowedTopic) {
+                    sendEnvelopeToClient(*c, "error", wsTopicToStr(t),
+                                         "{\"code\":\"TOPIC_DISABLED_IN_PROD\"}", snap);
+                    continue;
+                }
+#endif
                 bool allowed = false;
                 if (!c->auth.authenticated) {
                     allowed = auth::AuthorizationManager::isPublicWsTopic(t);
@@ -540,6 +592,8 @@ uint32_t WebSocketManager::getClientSubscriptionMask(int clientFd) const {
     const ClientSlot* c = findClient(clientFd);
     return (c != nullptr) ? c->subMask : 0UL;
 }
+
+#endif  // ENABLE_WEBSOCKET
 
 }  // namespace ws
 }  // namespace tankview

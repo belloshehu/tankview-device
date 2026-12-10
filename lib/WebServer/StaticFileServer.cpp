@@ -189,6 +189,37 @@ StaticFileDescriptor StaticFileServer::resolve(const char* requestUri, bool acce
         return desc;
     }
 
+    // SPA client-side route fallback: extensionless, safe non-API/WS routes resolve to index.html
+    const bool isApiOrWs =
+        (strncmp(cleanUri, "/api/", 5U) == 0 || strcmp(cleanUri, "/api") == 0 ||
+         strncmp(cleanUri, "/ws/", 4U) == 0 || strcmp(cleanUri, "/ws") == 0);
+    const char* lastSlash = strrchr(cleanUri, '/');
+    const bool hasExt     = (lastSlash != nullptr && strchr(lastSlash, '.') != nullptr);
+    if (!isApiOrWs && !hasExt) {
+        char idxGz[96];
+        snprintf(idxGz, sizeof(idxGz), "%s/index.html.gz", rootDir_);
+        if (acceptGzip && fs_->fileExists(idxGz)) {
+            desc.status       = StaticResolveStatus::STATIC_OK;
+            strncpy(desc.resolvedPath, idxGz, sizeof(desc.resolvedPath) - 1U);
+            desc.mimeType     = "text/html; charset=utf-8";
+            desc.cacheControl = "no-cache";
+            desc.isGzipped    = true;
+            desc.fileSize     = fs_->fileSize(idxGz);
+            return desc;
+        }
+        char idxPlain[92];
+        snprintf(idxPlain, sizeof(idxPlain), "%s/index.html", rootDir_);
+        if (fs_->fileExists(idxPlain)) {
+            desc.status       = StaticResolveStatus::STATIC_OK;
+            strncpy(desc.resolvedPath, idxPlain, sizeof(idxPlain) - 1U);
+            desc.mimeType     = "text/html; charset=utf-8";
+            desc.cacheControl = "no-cache";
+            desc.isGzipped    = false;
+            desc.fileSize     = fs_->fileSize(idxPlain);
+            return desc;
+        }
+    }
+
     desc.status = StaticResolveStatus::STATIC_NOT_FOUND;
     return desc;
 }

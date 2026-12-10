@@ -1,5 +1,8 @@
 #include "BleManager.h"
+#include "feature_config.h"
+#if ENABLE_EXTENDED_DIAGNOSTICS
 #include "PredictiveMaintenanceEngine.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -60,6 +63,9 @@ void BleManager::updateCapabilityFlags() {
                        BLE_CAP_PHYSICAL_PAIRING | BLE_CAP_CALIBRATION;
 #if ENABLE_WEB_SERVER
     capabilityFlags_ |= BLE_CAP_LOCAL_WEB;
+#endif
+#if ENABLE_OTA
+    capabilityFlags_ |= BLE_CAP_SIGNED_OTA | BLE_CAP_OTA_ROLLBACK;
 #endif
 }
 
@@ -809,6 +815,23 @@ void BleManager::handleLogicalMessage(uint16_t connHandle, BleChannel channel,
             enqueueOutbound(BleQueuePriority::PRIO_CONFIG, rspCh, true, rsp);
             return;
         }
+        case BleMsgType::MSG_OTA_STATUS_REQ: {
+            const BleErrorCode perm =
+                security_.checkAccess(connHandle, auth::Permission::PERM_DEVICE_READ);
+            if (perm != BleErrorCode::ERR_OK) {
+                sendError(rspCh, msg.reqId, perm);
+                return;
+            }
+            BleLogicalMessage rsp{};
+            const BleErrorCode rc =
+                telemetryAdapter_.encodeFirmwareStatus(msg.reqId, nextSeq_++, rsp);
+            if (rc != BleErrorCode::ERR_OK) {
+                sendError(rspCh, msg.reqId, rc);
+                return;
+            }
+            enqueueOutbound(BleQueuePriority::PRIO_CONFIG, rspCh, true, rsp);
+            return;
+        }
         case BleMsgType::MSG_DIAG_SUMMARY_REQ: {
             const BleErrorCode perm =
                 security_.checkAccess(connHandle, auth::Permission::PERM_PREDICTION_READ);
@@ -826,6 +849,10 @@ void BleManager::handleLogicalMessage(uint16_t connHandle, BleChannel channel,
             return;
         }
         case BleMsgType::MSG_DIAG_ACK_REQ: {
+#if !ENABLE_EXTENDED_DIAGNOSTICS
+            sendError(rspCh, msg.reqId, BleErrorCode::ERR_NOT_FOUND);
+            return;
+#else
             const BleErrorCode perm =
                 security_.checkAccess(connHandle, auth::Permission::PERM_FAULT_ACKNOWLEDGE);
             if (perm != BleErrorCode::ERR_OK) {
@@ -850,8 +877,13 @@ void BleManager::handleLogicalMessage(uint16_t connHandle, BleChannel channel,
             rsp.bodyLen = static_cast<uint16_t>(w.length());
             enqueueOutbound(BleQueuePriority::PRIO_CONFIG, rspCh, true, rsp);
             return;
+#endif
         }
         case BleMsgType::MSG_MAINT_RECORD_REQ: {
+#if !ENABLE_EXTENDED_DIAGNOSTICS
+            sendError(rspCh, msg.reqId, BleErrorCode::ERR_NOT_FOUND);
+            return;
+#else
             const BleErrorCode perm =
                 security_.checkAccess(connHandle, auth::Permission::PERM_FAULT_ACKNOWLEDGE);
             if (perm != BleErrorCode::ERR_OK) {
@@ -885,6 +917,7 @@ void BleManager::handleLogicalMessage(uint16_t connHandle, BleChannel channel,
             rsp.bodyLen = static_cast<uint16_t>(w.length());
             enqueueOutbound(BleQueuePriority::PRIO_CONFIG, rspCh, true, rsp);
             return;
+#endif
         }
         default:
             sendError(rspCh, msg.reqId, BleErrorCode::ERR_INVALID_PARAM, "unknown_msg_type");

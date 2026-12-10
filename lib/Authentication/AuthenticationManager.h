@@ -49,7 +49,8 @@ enum class AuthResultCode : uint8_t {
     AUTH_USER_NOT_FOUND,
     AUTH_DUPLICATE_USERNAME,
     AUTH_TRANSPORT_SECURITY_REQUIRED,
-    AUTH_WORKER_BUSY
+    AUTH_WORKER_BUSY,
+    AUTH_PASSWORD_CHANGE_REQUIRED
 };
 
 inline const char* authResultCodeToStr(AuthResultCode c) {
@@ -96,6 +97,8 @@ inline const char* authResultCodeToStr(AuthResultCode c) {
             return "AUTH_TRANSPORT_SECURITY_REQUIRED";
         case AuthResultCode::AUTH_WORKER_BUSY:
             return "AUTH_WORKER_BUSY";
+        case AuthResultCode::AUTH_PASSWORD_CHANGE_REQUIRED:
+            return "PASSWORD_CHANGE_REQUIRED";
         default:
             return "AUTH_ERROR";
     }
@@ -114,6 +117,7 @@ inline uint16_t authResultToHttpStatus(AuthResultCode c) {
         case AuthResultCode::AUTH_PERMISSION_DENIED:
         case AuthResultCode::AUTH_CSRF_FAILED:
         case AuthResultCode::AUTH_PHYSICAL_AUTH_REQUIRED:
+        case AuthResultCode::AUTH_PASSWORD_CHANGE_REQUIRED:
             return 403U;
         case AuthResultCode::AUTH_USER_NOT_FOUND:
             return 404U;
@@ -143,6 +147,7 @@ struct AuthOutcome {
     uint32_t       retryAfterSec;
     uint32_t       userId;
     UserRole       role;
+    bool           mustChangePassword;
     char           username[24];
     char           sessionId[20];
     char           rawTokenHex[app_config::AUTH_TOKEN_BYTES * 2U + 1U];  // Return once, zero after!
@@ -152,6 +157,8 @@ struct AuthOutcome {
 
 struct SecurityTelemetrySnapshot {
     bool                  initialSetupCompleted;
+    bool                  singleAdminMode;
+    bool                  factoryDefaultActive;
     bool                  credentialStoreCorrupted;
     bool                  nvsEncryptionActive;
     TransportSecurityMode transportMode;
@@ -230,6 +237,20 @@ public:
     AuthOutcome authenticateCredentials(const char* username, const char* password,
                                         SessionAuthMethod method, const char* clientIp,
                                         const char* existingSessionToRotate = nullptr);
+
+    // BLE-scoped login for links already encrypted with LE Secure Connections + MITM
+    // (decouples BLE auth from HTTP tv_tls provisioning while preserving PBKDF2, rate limits & audit).
+    AuthOutcome authenticateCredentialsForBle(const char* username, const char* password,
+                                              const char* peerId,
+                                              const char* existingSessionToRotate = nullptr);
+
+    // Optional hook invoked during transferOwnership() to wipe Wi-Fi creds, rotate AP secret,
+    // clear BLE bonds, clear TLS cert/key, and increment cloud claim epoch.
+    using OwnershipCleanupCallback = void (*)(void* ctx);
+    void setOwnershipCleanupCallback(OwnershipCleanupCallback cb, void* ctx) {
+        ownershipCleanupCb_  = cb;
+        ownershipCleanupCtx_ = ctx;
+    }
 
     AuthOutcome logoutSession(const char* sessionId, const char* sourceIf = "rest");
 
@@ -314,6 +335,8 @@ private:
     char                          deviceId_[32];
     char                          allowedHost_[48];
     bool                          requirePhysForSetup_;
+    OwnershipCleanupCallback      ownershipCleanupCb_;
+    void*                         ownershipCleanupCtx_;
     PasswordHashRecord            dummyHash_;
 
     // Core 0 bounded single-concurrency PBKDF2 worker queue

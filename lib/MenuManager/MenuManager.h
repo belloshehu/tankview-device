@@ -26,6 +26,15 @@ class BleManager;
 namespace maintenance {
 class PredictiveMaintenanceEngine;
 }
+namespace ota {
+class FirmwareUpdateManager;
+}
+namespace storage {
+class FactoryResetManager;
+}
+namespace display {
+class DisplayManager;
+}
 namespace ui {
 
 enum class MenuView : uint8_t {
@@ -55,9 +64,11 @@ enum class MenuView : uint8_t {
     // Phase 7 Predictive Intelligence views (Section 31)
     PREDICTIVE_OVERVIEW,
     PREDICTIVE_DETAILS,
-    // Phase 8 Connectivity & Provisioning views (Section 22)
+    // Phase 8/18 Connectivity, Standalone Direct AP & Provisioning views
     CONNECTIVITY_MENU,
     CONNECTIVITY_STATUS,
+    CONNECTIVITY_MODE,
+    DIRECT_AP_INFO,
     PROVISIONING_ACTIVE,
     TIME_SYNC_STATUS,
     // Phase 10 Authentication, Physical Authorization & Security views (Section 35)
@@ -69,7 +80,12 @@ enum class MenuView : uint8_t {
     BLUETOOTH_STATUS,
     BLUETOOTH_PAIRING,
     // Phase 16 Predictive Maintenance & Advanced Diagnostics view (Section 47)
-    MAINTENANCE_STATUS
+    MAINTENANCE_STATUS,
+    // Phase 17 Firmware Update & Restricted Recovery views (Section 33)
+    FIRMWARE_STATUS,
+    RECOVERY_MODE,
+    // Phase 18.1 Domestic Display settings view (contrast & sleep timeout)
+    DISPLAY_SETTINGS
 };
 
 enum class PendingConfirmAction : uint8_t {
@@ -137,6 +153,18 @@ public:
         dirty_             = true;
     }
 
+    void attachFirmwareAndResetServices(ota::FirmwareUpdateManager* fwUpdate,
+                                        storage::FactoryResetManager* factoryReset = nullptr) {
+        firmwareUpdate_ = fwUpdate;
+        factoryReset_   = factoryReset;
+        dirty_          = true;
+    }
+
+    void attachDisplayManager(display::DisplayManager* displayManager) {
+        displayManager_ = displayManager;
+        dirty_          = true;
+    }
+
     display::ScreenId getId() const override { return display::ScreenId::HOME; }
     const char* getTitle() const override { return "TankView UI"; }
 
@@ -181,6 +209,7 @@ private:
     void renderPredictiveOverview(display::IGraphicalDisplay& display);
     void renderPredictiveDetails(display::IGraphicalDisplay& display);
     void renderConnectivityStatus(display::IGraphicalDisplay& display);
+    void renderDirectApInfo(display::IGraphicalDisplay& display);
     void renderProvisioningActive(display::IGraphicalDisplay& display);
     void renderTimeSyncStatus(display::IGraphicalDisplay& display);
     void renderSecurityStatus(display::IGraphicalDisplay& display);
@@ -188,6 +217,8 @@ private:
     void renderBluetoothStatus(display::IGraphicalDisplay& display);
     void renderBluetoothPairing(display::IGraphicalDisplay& display);
     void renderMaintenanceStatus(display::IGraphicalDisplay& display);
+    void renderFirmwareStatus(display::IGraphicalDisplay& display);
+    void renderRecoveryMode(display::IGraphicalDisplay& display);
     uint8_t currentMenuItemCount() const;
 
     const sensors::SensorManager&       sensorManager_;
@@ -204,6 +235,9 @@ private:
     auth::PhysicalAuthorizationService* physicalAuth_;
     ble::BleManager*                    bleManager_;
     maintenance::PredictiveMaintenanceEngine* maintenanceEngine_;
+    ota::FirmwareUpdateManager*         firmwareUpdate_;
+    storage::FactoryResetManager*       factoryReset_;
+    display::DisplayManager*            displayManager_;
 
     MenuView             view_;
     MenuView             returnView_;

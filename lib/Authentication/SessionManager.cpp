@@ -84,6 +84,69 @@ SessionCreateResult SessionManager::createSession(const UserRecord& user, Sessio
     s.userId             = user.userId;
     s.role               = user.role;
     s.credentialRevision = user.credentialRevision;
+    s.mustChangePassword = false;
+    s.method             = method;
+    s.createdAtMs        = nowMs;
+    s.lastActivityMs     = nowMs;
+    s.idleExpiresAtMs    = nowMs + idleTimeoutMs_;
+    s.absExpiresAtMs     = nowMs + absTimeoutMs_;
+    if (clientIp != nullptr) {
+        strncpy(s.clientIp, clientIp, sizeof(s.clientIp) - 1U);
+    }
+
+    res.ok = true;
+    strncpy(res.sessionId, s.sessionId, sizeof(res.sessionId) - 1U);
+    return res;
+}
+
+SessionCreateResult SessionManager::createFactorySetupSession(SessionAuthMethod method,
+                                                              const char* clientIp,
+                                                              const char* oldSessionIdToRotate) {
+    SessionCreateResult res{};
+    if (users_.isInitialSetupCompleted() || users_.isCorrupted()) {
+        res.errorReason = "factory_setup_not_active";
+        return res;
+    }
+
+    if (oldSessionIdToRotate != nullptr && oldSessionIdToRotate[0] != '\0') {
+        revokeSessionById(oldSessionIdToRotate);
+    }
+
+    purgeExpired();
+    size_t freeIdx = app_config::AUTH_MAX_SESSIONS;
+    for (size_t i = 0U; i < app_config::AUTH_MAX_SESSIONS; ++i) {
+        if (!sessions_[i].inUse) {
+            freeIdx = i;
+            break;
+        }
+    }
+    if (freeIdx >= app_config::AUTH_MAX_SESSIONS) {
+        res.errorReason = "max_sessions_reached";
+        return res;
+    }
+
+    if (!CryptoRng::generateHexToken(res.rawTokenHex, sizeof(res.rawTokenHex),
+                                     app_config::AUTH_TOKEN_BYTES) ||
+        !CryptoRng::generateHexToken(res.csrfTokenHex, sizeof(res.csrfTokenHex),
+                                     app_config::AUTH_CSRF_BYTES)) {
+        CryptoRng::secureZero(&res, sizeof(res));
+        res.errorReason = "entropy_unavailable";
+        return res;
+    }
+
+    SessionRecord& s = sessions_[freeIdx];
+    memset(&s, 0, sizeof(s));
+    const hal::TimeMs nowMs = clock_.millis();
+    s.inUse                 = true;
+    snprintf(s.sessionId, sizeof(s.sessionId), "sess-%lu",
+             static_cast<unsigned long>(nextSessSeq_++));
+    PasswordHasher::sha256(reinterpret_cast<const uint8_t*>(res.rawTokenHex),
+                           strlen(res.rawTokenHex), s.tokenHash);
+    strncpy(s.csrfToken, res.csrfTokenHex, sizeof(s.csrfToken) - 1U);
+    s.userId             = 1UL;
+    s.role               = UserRole::UROLE_ADMINISTRATOR;
+    s.credentialRevision = 0UL;
+    s.mustChangePassword = true;
     s.method             = method;
     s.createdAtMs        = nowMs;
     s.lastActivityMs     = nowMs;
@@ -113,16 +176,25 @@ SessionValidationResult SessionManager::evaluateSlot(SessionRecord& s, bool exte
         return out;
     }
 
-    const UserRecord* user = users_.findById(s.userId);
-    if (user == nullptr || user->status != AccountStatus::ACCT_ACTIVE) {
-        CryptoRng::secureZero(&s, sizeof(s));
-        out.status = SessionStatus::SESS_INVALID_USER;
-        return out;
-    }
-    if (user->credentialRevision != s.credentialRevision || user->role != s.role) {
-        CryptoRng::secureZero(&s, sizeof(s));
-        out.status = SessionStatus::SESS_INVALID_CRED_REV;
-        return out;
+    if (s.mustChangePassword) {
+        // Factory temporary-credential session is invalidated immediately once admin is persisted!
+        if (users_.isInitialSetupCompleted() || users_.isCorrupted()) {
+            CryptoRng::secureZero(&s, sizeof(s));
+            out.status = SessionStatus::SESS_INVALID_CRED_REV;
+            return out;
+        }
+    } else {
+        const UserRecord* user = users_.findById(s.userId);
+        if (user == nullptr || user->status != AccountStatus::ACCT_ACTIVE) {
+            CryptoRng::secureZero(&s, sizeof(s));
+            out.status = SessionStatus::SESS_INVALID_USER;
+            return out;
+        }
+        if (user->credentialRevision != s.credentialRevision || user->role != s.role) {
+            CryptoRng::secureZero(&s, sizeof(s));
+            out.status = SessionStatus::SESS_INVALID_CRED_REV;
+            return out;
+        }
     }
 
     if (extendIdle) {

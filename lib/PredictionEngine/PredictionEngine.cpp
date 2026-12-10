@@ -245,7 +245,7 @@ size_t PredictionEngine::processHistoricalBatch(size_t maxRecords) {
 
     size_t processed = 0U;
 
-    // 1. Paginated sessions
+    // 1. Paginated sessions (scoped so sessBuf and obsBuf do not overlap on stack)
     learning::LearningQueryFilter f = learning::LearningQueryFilter::createProductionDefault(batch);
     f.sensorType                    = cfg_.primarySensor;
     f.configRevision                = cfg_.configRevision;
@@ -253,30 +253,34 @@ size_t PredictionEngine::processHistoricalBatch(size_t maxRecords) {
     f.excludeSimulated              = !(cfg_.allowSimulatedTraining && cfg_.isSimulationInstance);
     f.offset                        = sessionCursor_;
 
-    storage::PersistedPumpSession sessBuf[app_config::PRED_PAGINATION_BATCH_SIZE];
-    size_t gotSess = 0U;
-    if (learningRepo_->querySessions(f, sessBuf, gotSess) == storage::StorageResult::SUCCESS &&
-        gotSess > 0U) {
-        for (size_t i = 0U; i < gotSess; ++i) {
-            ingestCompletedSession(sessBuf[i]);
-            ++processed;
+    {
+        storage::PersistedPumpSession sessBuf[app_config::PRED_PAGINATION_BATCH_SIZE];
+        size_t gotSess = 0U;
+        if (learningRepo_->querySessions(f, sessBuf, gotSess) == storage::StorageResult::SUCCESS &&
+            gotSess > 0U) {
+            for (size_t i = 0U; i < gotSess; ++i) {
+                ingestCompletedSession(sessBuf[i]);
+                ++processed;
+            }
+            sessionCursor_ += gotSess;
         }
-        sessionCursor_ += gotSess;
     }
 
     // 2. Paginated pump-OFF observations
-    storage::PersistedConsumptionObservation obsBuf[app_config::PRED_PAGINATION_BATCH_SIZE];
-    size_t gotObs = 0U;
-    if (learningRepo_->queryPumpOffObservations(
-            cfg_.primarySensor, cfg_.calibrationRevision, f.excludeSimulated, obsCursor_, batch,
-            obsBuf, gotObs) == storage::StorageResult::SUCCESS &&
-        gotObs > 0U) {
-        for (size_t i = 0U; i < gotObs; ++i) {
-            ingestConsumptionObservation(obsBuf[i], storage::DataQuality::VALID,
-                                         cfg_.configRevision, cfg_.calibrationRevision);
-            ++processed;
+    {
+        storage::PersistedConsumptionObservation obsBuf[app_config::PRED_PAGINATION_BATCH_SIZE];
+        size_t gotObs = 0U;
+        if (learningRepo_->queryPumpOffObservations(
+                cfg_.primarySensor, cfg_.calibrationRevision, f.excludeSimulated, obsCursor_, batch,
+                obsBuf, gotObs) == storage::StorageResult::SUCCESS &&
+            gotObs > 0U) {
+            for (size_t i = 0U; i < gotObs; ++i) {
+                ingestConsumptionObservation(obsBuf[i], storage::DataQuality::VALID,
+                                             cfg_.configRevision, cfg_.calibrationRevision);
+                ++processed;
+            }
+            obsCursor_ += gotObs;
         }
-        obsCursor_ += gotObs;
     }
 
     telemetry_.lastTrainingDurationUs = static_cast<uint32_t>(clock_.micros() - startUs);

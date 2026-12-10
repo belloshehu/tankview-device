@@ -43,6 +43,19 @@ enum class ApLinkState : uint8_t {
     AP_LOCAL_ACTIVE
 };
 
+inline const char* apStateToStr(ApLinkState s) {
+    switch (s) {
+        case ApLinkState::AP_OFF:
+            return "OFF";
+        case ApLinkState::AP_PROVISIONING_ACTIVE:
+            return "PROVISIONING";
+        case ApLinkState::AP_LOCAL_ACTIVE:
+            return "LOCAL_ACTIVE";
+        default:
+            return "UNKNOWN";
+    }
+}
+
 // 7-level network availability classification (Phase 8 Section 15).
 // Wi-Fi association does NOT imply internet availability.
 enum class NetworkAvailability : uint8_t {
@@ -309,6 +322,7 @@ struct NetworkEvent {
 struct NetworkTelemetrySnapshot {
     bool                  wifiEnabled;
     WiFiOperatingMode     configuredMode;
+    ApAvailabilityPolicy  apPolicy;
     NetworkState          networkState;
     StaLinkState          staState;
     ApLinkState           apState;

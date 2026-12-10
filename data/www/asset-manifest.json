@@ -1,164 +1,20 @@
 {
-  "product": "TankView 2.0",
-  "phase": "Phase 12",
-  "builtAtUtc": "2026-12-05T14:09:01.950Z",
+  "product": "TankView",
+  "interface": "lightweight-readonly-monitor",
+  "builtAtUtc": "2026-12-10T06:56:24.021Z",
   "partitionName": "webui",
   "partitionRawBytes": 196608,
-  "stagedBudgetBytes": 147456,
-  "totalUncompressedBytes": 326443,
-  "totalStagedBytes": 99515,
+  "targetBudgetBytes": 20480,
+  "totalUncompressedBytes": 30527,
+  "totalStagedBytes": 9013,
   "assets": [
-    {
-      "routePath": "/a/c-40aqlQ.js",
-      "stagedFile": "/www/a/c-40aqlQ.js.gz",
-      "gzipped": true,
-      "rawBytes": 6900,
-      "stagedBytes": 2503,
-      "sha256": "67fab2300d3b9bab250db1bdb3bbb2f2ac02f0d7c7a726a83dc637468d0a4b19"
-    },
-    {
-      "routePath": "/a/c-BFoiQd.js",
-      "stagedFile": "/www/a/c-BFoiQd.js.gz",
-      "gzipped": true,
-      "rawBytes": 14969,
-      "stagedBytes": 4898,
-      "sha256": "658566852281597cb62db2ccde28ff4309ea4b244d6bac51cd4f0d1a886bc20b"
-    },
-    {
-      "routePath": "/a/c-BHbNGy.js",
-      "stagedFile": "/www/a/c-BHbNGy.js.gz",
-      "gzipped": true,
-      "rawBytes": 7111,
-      "stagedBytes": 2468,
-      "sha256": "904af4ecb3ed0d3a3b9c53cc402cff9ab45e61a26a107e290996ed30c02ff984"
-    },
-    {
-      "routePath": "/a/c-BNy1C7.js",
-      "stagedFile": "/www/a/c-BNy1C7.js.gz",
-      "gzipped": true,
-      "rawBytes": 3075,
-      "stagedBytes": 765,
-      "sha256": "167dbb5103f92fc7b930a501c33c3a0ac026341e0fc0010b337135c1a3e9ac62"
-    },
-    {
-      "routePath": "/a/c-BROyFG.js",
-      "stagedFile": "/www/a/c-BROyFG.js.gz",
-      "gzipped": true,
-      "rawBytes": 8581,
-      "stagedBytes": 3375,
-      "sha256": "f99a5ed7d411c1aa1a3b6c975a20f3ff9bc1b60da74e2af8dc82254c06a68e40"
-    },
-    {
-      "routePath": "/a/c-Bu56Iy.js",
-      "stagedFile": "/www/a/c-Bu56Iy.js.gz",
-      "gzipped": true,
-      "rawBytes": 31278,
-      "stagedBytes": 9958,
-      "sha256": "08d7ceaa6a50ea69a844d38de833ec93db918ff14727750edea766bb7de6c898"
-    },
-    {
-      "routePath": "/a/c-BUu4p-.js",
-      "stagedFile": "/www/a/c-BUu4p-.js.gz",
-      "gzipped": true,
-      "rawBytes": 554,
-      "stagedBytes": 360,
-      "sha256": "a2f4222a9682ec3ff3490c09932cc1a5f8bd1dd7d875f0b68fd5ffec50d4632b"
-    },
-    {
-      "routePath": "/a/c-Cdgpg4.js",
-      "stagedFile": "/www/a/c-Cdgpg4.js.gz",
-      "gzipped": true,
-      "rawBytes": 746,
-      "stagedBytes": 365,
-      "sha256": "368858739274c2b258b0e9df03c709f5e7241f262a37bb6cd44d37bf0a1d11e3"
-    },
-    {
-      "routePath": "/a/c-CpqxmM.js",
-      "stagedFile": "/www/a/c-CpqxmM.js.gz",
-      "gzipped": true,
-      "rawBytes": 426,
-      "stagedBytes": 315,
-      "sha256": "e8f7b89b5aae027eae04d82afd73723c27661149b82dcb6043d32a5f005a9f1a"
-    },
-    {
-      "routePath": "/a/c-CXYsTo.js",
-      "stagedFile": "/www/a/c-CXYsTo.js.gz",
-      "gzipped": true,
-      "rawBytes": 10174,
-      "stagedBytes": 3356,
-      "sha256": "28f6eafe20233660e195f138c59cf2d239dbc694e424feeef14c9c95657cda55"
-    },
-    {
-      "routePath": "/a/c-D00OW8.js",
-      "stagedFile": "/www/a/c-D00OW8.js.gz",
-      "gzipped": true,
-      "rawBytes": 14648,
-      "stagedBytes": 4880,
-      "sha256": "c8d9fbc258a6bbd8150db09953e663ad8d9a264ace6b310ff1980fe289ab23b9"
-    },
-    {
-      "routePath": "/a/c-D7cXh3.js",
-      "stagedFile": "/www/a/c-D7cXh3.js.gz",
-      "gzipped": true,
-      "rawBytes": 1982,
-      "stagedBytes": 850,
-      "sha256": "4b472ddb9dee96674dd0d0d27fb83a4ce0e32442bae9224cf67eaeea948c7262"
-    },
-    {
-      "routePath": "/a/c-fOnrQz.js",
-      "stagedFile": "/www/a/c-fOnrQz.js.gz",
-      "gzipped": true,
-      "rawBytes": 6312,
-      "stagedBytes": 2269,
-      "sha256": "a8ac10686477802556de379e52c237a16e8fd4781ca658b9cf9f4d00ebedc028"
-    },
-    {
-      "routePath": "/a/c-gM5RdZ.js",
-      "stagedFile": "/www/a/c-gM5RdZ.js.gz",
-      "gzipped": true,
-      "rawBytes": 363,
-      "stagedBytes": 280,
-      "sha256": "8ab1a0fbd1022fcc2545c27f9b23c1056f1c2542f1ac09d0d710e77e1f99a9c7"
-    },
-    {
-      "routePath": "/a/i-CTrrpA.js",
-      "stagedFile": "/www/a/i-CTrrpA.js.gz",
-      "gzipped": true,
-      "rawBytes": 182198,
-      "stagedBytes": 51041,
-      "sha256": "1e5f69f45cbfe916ab4984914a0b31aab8b82a7a40b6e6155b4e7eeaaf004fd6"
-    },
-    {
-      "routePath": "/a/PeJtpZ.css",
-      "stagedFile": "/www/a/PeJtpZ.css.gz",
-      "gzipped": true,
-      "rawBytes": 31791,
-      "stagedBytes": 6927,
-      "sha256": "cb86a8fb980a54ccea4dbf9143f906206b96d7564b696be1d79f81f64190f956"
-    },
-    {
-      "routePath": "/favicon.png",
-      "stagedFile": "/www/favicon.png",
-      "gzipped": false,
-      "rawBytes": 4173,
-      "stagedBytes": 4173,
-      "sha256": "20ba8045aee6d5781923a3224f1d439f71c92b881c5fcf3bbd47b1a84ffb3e07"
-    },
     {
       "routePath": "/index.html",
       "stagedFile": "/www/index.html.gz",
       "gzipped": true,
-      "rawBytes": 576,
-      "stagedBytes": 350,
-      "sha256": "fe16c4a07602955eb28edc43d8164640c85e910959495b81f9a8d07d156a03db"
-    },
-    {
-      "routePath": "/theme-init.js",
-      "stagedFile": "/www/theme-init.js.gz",
-      "gzipped": true,
-      "rawBytes": 586,
-      "stagedBytes": 382,
-      "sha256": "f00eca3e77965c1abf3ced5766105266411b8597997ad4a5e35142ac9ec6e000"
+      "rawBytes": 30527,
+      "stagedBytes": 9013,
+      "sha256": "6b9c317d8335b20ffe3e36bbc72c9a92db0ecf414b76f929f6f81f32da563363"
     }
   ]
 }

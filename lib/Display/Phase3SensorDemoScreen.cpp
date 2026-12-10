@@ -1,3 +1,6 @@
+#include "feature_config.h"
+#if ENABLE_DEV_SIMULATION
+
 #include "Phase3SensorDemoScreen.h"
 
 #include <stdio.h>
@@ -200,3 +203,5 @@ DisplayNavAction Phase3SensorDemoScreen::onButtonEvent(const hal::ButtonEvent& e
 
 }  // namespace display
 }  // namespace tankview
+
+#endif  // ENABLE_DEV_SIMULATION

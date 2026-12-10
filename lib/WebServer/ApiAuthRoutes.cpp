@@ -1,9 +1,12 @@
+#include "ApiRouter.h"
+#include "feature_config.h"
+
+#if !ENABLE_WEB_READONLY_MONITOR
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "ApiResponse.h"
-#include "ApiRouter.h"
 #include "AuthenticationManager.h"
 #include "CryptoRng.h"
 #include "RateLimiter.h"
@@ -46,6 +49,7 @@ void writePermissionsArray(JsonWriter& w, auth::UserRole role) {
     w.endArray();
 }
 
+#if ENABLE_MULTI_USER_MANAGEMENT
 void writeUserSummary(JsonWriter& w, const auth::UserRecord& u) {
     w.beginObject();
     w.keyUInt("userId", u.userId);
@@ -71,6 +75,7 @@ bool parsePositiveUInt(const char* s, uint32_t& outVal) {
     outVal = static_cast<uint32_t>(v);
     return true;
 }
+#endif
 
 }  // namespace
 
@@ -249,7 +254,15 @@ bool ApiRouter::dispatchAuthAndUserRoutes(const char* sub, const ApiRequest& req
 
     // ------------------------------------------------------------------------
     // User Management Endpoints (/api/v1/users*) — PERM_USER_MANAGE
+    // Compiled out in domestic single-admin production builds (Phase 18.1)
     // ------------------------------------------------------------------------
+    if (strcmp(sub, "/users") == 0 || (strncmp(sub, "/users/", 7U) == 0 && sub[7] != '\0')) {
+#if !ENABLE_MULTI_USER_MANAGEMENT
+        ApiResponseHelper::writeError(resp, 501U, "FEATURE_DISABLED",
+                                      "Multi-user management is disabled in single-admin mode",
+                                      reqId);
+        return true;
+#else
     if (strcmp(sub, "/users") == 0) {
         if (req.method == HttpMethod::HTTP_M_GET) {
             if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_ADMINISTRATOR,
@@ -348,6 +361,8 @@ bool ApiRouter::dispatchAuthAndUserRoutes(const char* sub, const ApiRequest& req
                                       reqId);
         return true;
     }
+#endif
+    }
 
     if (strcmp(sub, "/security/audit") == 0) {
         if (req.method != HttpMethod::HTTP_M_GET) {
@@ -375,6 +390,8 @@ void ApiRouter::handleGetAuthStatus(const ApiRequest& req, ApiResponse& resp) {
     ApiResponseHelper::beginSuccess(w);
     w.beginObject();
     w.keyBool("authenticationEnforced", true);
+    w.keyBool("singleAdminMode", st.singleAdminMode);
+    w.keyBool("factoryDefaultActive", st.factoryDefaultActive);
     w.keyBool("initialSetupCompleted", st.initialSetupCompleted);
     w.keyBool("credentialStoreCorrupted", st.credentialStoreCorrupted);
     w.keyString("transportSecurityMode", auth::transportModeToStr(st.transportMode));
@@ -399,6 +416,8 @@ void ApiRouter::handleGetAuthSetupStatus(const ApiRequest& req, ApiResponse& res
     w.beginObject();
     w.keyBool("setupRequired", !st.initialSetupCompleted && !st.credentialStoreCorrupted);
     w.keyBool("setupCompleted", st.initialSetupCompleted);
+    w.keyBool("singleAdminMode", st.singleAdminMode);
+    w.keyBool("factoryDefaultActive", st.factoryDefaultActive);
     w.keyBool("recoveryRequired", st.credentialStoreCorrupted);
     w.keyBool("physicalAuthActive", st.physicalAuthActive);
     w.keyUInt("physicalAuthRemainingSec", st.physicalAuthRemainingSec);
@@ -478,6 +497,11 @@ void ApiRouter::handlePostAuthLogin(const ApiRequest& req, ApiResponse& resp) {
     (void)JsonParser::getString(req.body, req.bodyLen, "username", username, sizeof(username));
     (void)JsonParser::getString(req.body, req.bodyLen, "password", password, sizeof(password));
     (void)JsonParser::getString(req.body, req.bodyLen, "authMode", authMode, sizeof(authMode));
+#if ENABLE_SINGLE_ADMIN_MODE
+    if (username[0] == '\0') {
+        strncpy(username, "admin", sizeof(username) - 1U);
+    }
+#endif
 
     const bool useBearer = (strcmp(authMode, "bearer") == 0);
     auth::AuthOutcome o  = deps_.authManager->authenticateCredentials(
@@ -506,6 +530,7 @@ void ApiRouter::handlePostAuthLogin(const ApiRequest& req, ApiResponse& resp) {
     w.keyString("role", auth::userRoleToStr(o.role));
     w.keyString("sessionId", o.sessionId);
     w.keyString("csrfToken", o.csrfTokenHex);
+    w.keyBool("mustChangePassword", o.mustChangePassword);
     w.keyUInt("idleTimeoutSec", app_config::AUTH_SESSION_IDLE_SEC);
     w.keyUInt("absoluteTimeoutSec", app_config::AUTH_SESSION_ABS_SEC);
     if (useBearer) {
@@ -546,6 +571,7 @@ void ApiRouter::handleGetAuthSession(const ApiRequest& req, ApiResponse& resp,
     w.keyString("sessionId", auth.sessionId);
     w.keyString("role", security::authRoleToStr(auth.role));
     w.keyString("authMethod", auth.cookieAuth ? "COOKIE" : "BEARER");
+    w.keyBool("mustChangePassword", auth.mustChangePassword);
     w.keyUInt("credentialRevision", auth.credentialRevision);
     w.endObject();
     ApiResponseHelper::endSuccess(w, resp, 200U, req.identity.requestId, getCurrentConfigRevision());
@@ -560,11 +586,15 @@ void ApiRouter::handleGetAuthMe(const ApiRequest& req, ApiResponse& resp,
     w.keyUInt("userId", auth.userId);
     w.keyString("username", auth.principalId);
     w.keyString("role", auth::userRoleToStr(ur));
+    w.keyBool("mustChangePassword", auth.mustChangePassword);
     if (deps_.authManager != nullptr) {
         const auth::UserRecord* u = deps_.authManager->getUserManager().findById(auth.userId);
         if (u != nullptr) {
             w.keyString("displayName", u->displayName);
             w.keyString("status", auth::accountStatusToStr(u->status));
+        } else if (auth.mustChangePassword) {
+            w.keyString("displayName", "Administrator");
+            w.keyString("status", "FACTORY_TEMP");
         }
     }
     writePermissionsArray(w, ur);
@@ -655,6 +685,7 @@ void ApiRouter::handlePostAuthPasswordChange(const ApiRequest& req, ApiResponse&
     ApiResponseHelper::beginSuccess(w);
     w.beginObject();
     w.keyBool("passwordChanged", true);
+    w.keyBool("mustChangePassword", false);
     w.keyString("sessionId", o.sessionId);
     w.keyString("csrfToken", o.csrfTokenHex);
     if (!auth.cookieAuth) {
@@ -798,6 +829,7 @@ void ApiRouter::handlePostAuthOwnershipTransfer(const ApiRequest& req, ApiRespon
     ApiResponseHelper::endSuccess(w, resp, 200U, req.identity.requestId, getCurrentConfigRevision());
 }
 
+#if ENABLE_MULTI_USER_MANAGEMENT
 void ApiRouter::handleGetUsers(const ApiRequest& req, ApiResponse& resp) {
     if (deps_.authManager == nullptr) {
         ApiResponseHelper::writeError(resp, 503U, "AUTH_UNAVAILABLE", "Auth manager unavailable",
@@ -1002,6 +1034,7 @@ void ApiRouter::handlePostUserSessionsRevoke(const ApiRequest& req, ApiResponse&
     w.endObject();
     ApiResponseHelper::endSuccess(w, resp, 200U, req.identity.requestId, getCurrentConfigRevision());
 }
+#endif
 
 void ApiRouter::handleGetSecurityAudit(const ApiRequest& req, ApiResponse& resp) {
     if (deps_.authManager == nullptr) {
@@ -1049,3 +1082,13 @@ void ApiRouter::handleGetSecurityAudit(const ApiRequest& req, ApiResponse& resp)
 
 }  // namespace api
 }  // namespace tankview
+
+#else
+namespace tankview {
+namespace api {
+bool ApiRouter::dispatchAuthAndUserRoutes(const char*, const ApiRequest&, ApiResponse&) {
+    return false;
+}
+}  // namespace api
+}  // namespace tankview
+#endif

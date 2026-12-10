@@ -72,11 +72,25 @@ uint32_t Esp32SystemHealthProvider::getFlashChipSizeBytes() const {
 }
 
 uint32_t Esp32SystemHealthProvider::getSketchSizeBytes() const {
+    static portMUX_TYPE sMux = portMUX_INITIALIZER_UNLOCKED;
     static uint32_t sCachedSketchSize = 0UL;
-    if (sCachedSketchSize == 0UL) {
-        sCachedSketchSize = static_cast<uint32_t>(ESP.getSketchSize());
+    static bool sQueried = false;
+    portENTER_CRITICAL(&sMux);
+    const bool already = sQueried;
+    const uint32_t cached = sCachedSketchSize;
+    portEXIT_CRITICAL(&sMux);
+    if (already) {
+        return cached;
     }
-    return sCachedSketchSize;
+    const uint32_t sz = static_cast<uint32_t>(ESP.getSketchSize());
+    portENTER_CRITICAL(&sMux);
+    if (!sQueried) {
+        sCachedSketchSize = sz;
+        sQueried          = true;
+    }
+    const uint32_t out = sCachedSketchSize;
+    portEXIT_CRITICAL(&sMux);
+    return out;
 }
 
 uint32_t Esp32SystemHealthProvider::getFreeSketchSpaceBytes() const {

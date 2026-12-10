@@ -1,3 +1,6 @@
+#include "feature_config.h"
+#if ENABLE_HISTORICAL_ANALYTICS
+
 #include "EnergyEstimator.h"
 
 #include <ctype.h>
@@ -157,3 +160,5 @@ size_t EnergyEstimator::sanitizeCsvCell(const char* input, char* outBuf, size_t 
 
 }  // namespace stats
 }  // namespace tankview
+
+#endif  // ENABLE_HISTORICAL_ANALYTICS

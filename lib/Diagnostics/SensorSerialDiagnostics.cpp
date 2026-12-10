@@ -1,3 +1,6 @@
+#include "feature_config.h"
+#if !TANKVIEW_PROD_BUILD
+
 #include "SensorSerialDiagnostics.h"
 
 #include <stdio.h>
@@ -169,3 +172,5 @@ bool SensorSerialDiagnostics::emitIfDue(const sensors::SensorManager& manager,
 
 }  // namespace diagnostics
 }  // namespace tankview
+
+#endif  // !TANKVIEW_PROD_BUILD

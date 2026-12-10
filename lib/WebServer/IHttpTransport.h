@@ -26,6 +26,7 @@ public:
     virtual bool start(uint16_t port, const HttpTransportHandlers& handlers) = 0;
     virtual void stop()                                                      = 0;
     virtual bool isRunning() const                                           = 0;
+    virtual bool isTlsActive() const                                         { return false; }
     virtual uint32_t getHttpRequestCount() const                             = 0;
 };
 

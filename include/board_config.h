@@ -76,7 +76,7 @@ constexpr uint16_t LCD_ROTATION = static_cast<uint16_t>(LCD_ROTATION_DEG);
 constexpr uint8_t LCD_REG_RATIO_DEFAULT = static_cast<uint8_t>(LCD_ST7567_REG_RATIO);
 
 #ifndef LCD_DEFAULT_CONTRAST
-#define LCD_DEFAULT_CONTRAST 104
+#define LCD_DEFAULT_CONTRAST 200
 #endif
 constexpr uint8_t LCD_CONTRAST_DEFAULT = static_cast<uint8_t>(LCD_DEFAULT_CONTRAST);
 
