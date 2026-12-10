@@ -3,6 +3,12 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef ARDUINO
+#include <esp_task_wdt.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
+
 namespace tankview {
 namespace storage {
 
@@ -31,8 +37,19 @@ StorageResult HistoricalLogFile::scanSegment(const char* path, bool repairTail,
     size_t offset        = 0U;
     size_t lastGoodEnd   = 0U;
     uint8_t frameBuf[app_config::STORAGE_MAX_FRAME_BYTES];
+    uint32_t iter = 0UL;
 
     while (offset < totalSz) {
+#ifdef ARDUINO
+        if ((++iter & 15UL) == 0UL) {
+            if (esp_task_wdt_status(nullptr) == ESP_OK) {
+                (void)esp_task_wdt_reset();
+            }
+            vTaskDelay(1);
+        }
+#else
+        (void)iter;
+#endif
         size_t bytesRead       = 0U;
         const StorageResult st = fs_.readSlice(path, offset, frameBuf, sizeof(frameBuf), bytesRead);
         if (st != StorageResult::SUCCESS || bytesRead == 0U) {

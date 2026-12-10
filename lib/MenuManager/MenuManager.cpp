@@ -965,7 +965,10 @@ display::DisplayNavAction MenuManager::onButtonEvent(const hal::ButtonEvent& eve
                    event.type == hal::ButtonEventType::SHORT_CLICK) {
 #if TANKVIEW_PROD_BUILD
             if (view_ == MenuView::HOME) {
-                if (pumpController_.getTelemetrySnapshot().commandedRelayOn) {
+                if (indicator_ != nullptr && indicator_->isBuzzerOn()) {
+                    indicator_->muteAudibleAlarm(app_config::BUZZER_MUTE_DEFAULT_SEC * 1000UL);
+                    setStatusBanner("Alarm muted", nowMs);
+                } else if (pumpController_.getTelemetrySnapshot().commandedRelayOn) {
                     const pump::PumpCommand cmd = pump::PumpCommand::makeStop(
                         nextCmdId_++, pump::PumpCommandSource::PHYSICAL_BUTTON, nowMs,
                         "glcd_home_sw_stop");
@@ -1079,6 +1082,14 @@ void MenuManager::renderHome(display::IGraphicalDisplay& display) {
     display.setFont(display::DisplayFont::MEDIUM);
     display.drawText(2, 9, FW_PRODUCT_NAME);
     display.setFont(display::DisplayFont::SMALL);
+    if (wifiManager_ != nullptr) {
+        const bool apOn  = (wifiManager_->getApState() != network::ApLinkState::AP_OFF);
+        const bool staOn = (wifiManager_->getStaState() == network::StaLinkState::STA_CONNECTED);
+        const char* netTag = (apOn && staOn) ? "AP+" : (apOn ? "AP" : (staOn ? "STA" : ""));
+        if (netTag[0] != '\0') {
+            display.drawText(58, 8, netTag);
+        }
+    }
     display.drawText(86, 8, pump::pumpModeToStr(t.operatingMode));
     display.drawLine(0, 11, 127, 11);
 

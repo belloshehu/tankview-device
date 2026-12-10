@@ -77,6 +77,7 @@ constexpr uint32_t FILL_DEFAULT_REED_STEP_SEC      = 300UL;
 constexpr float    FILL_DEFAULT_UNEXPECTED_DROP_PCT = 3.0f;
 constexpr uint32_t UNEXPECTED_RESET_COOLDOWN_SEC   = 60UL;
 constexpr uint32_t BUZZER_MUTE_DEFAULT_SEC         = 300UL;
+constexpr uint32_t BUZZER_ALARM_BURST_SEC          = 15UL;   // Bounded audible burst on new fault onset
 constexpr uint8_t  FLOAT_MAX_SWITCHES_PER_MIN      = 8U;
 constexpr float    PRESSURE_MAX_STEP_JUMP_PCT      = 25.0f;
 constexpr uint8_t  FAULT_DEFAULT_CONFIRM_COUNT     = 3U;
@@ -166,7 +167,7 @@ constexpr const char* STORAGE_WEBUI_MOUNT_POINT       = "/webui";
 constexpr const char* WEB_STATIC_ROOT_DIR             = "/www";
 constexpr uint16_t    HTTP_SERVER_PORT                = 80U;
 constexpr uint32_t    HTTP_SERVER_STACK_BYTES         = 6144UL;
-constexpr uint8_t     HTTP_SERVER_TASK_PRIORITY       = 2U;
+constexpr uint8_t     HTTP_SERVER_TASK_PRIORITY       = 2U;      // Matches Network priority for prompt TLS handshakes (yields vTaskDelay(1) per request)
 constexpr uint8_t     HTTP_MAX_OPEN_SOCKETS           = 6U;      // Up to 4 WS + 2 HTTP
 constexpr size_t      HTTP_MAX_REQUEST_BODY_BYTES     = 2048U;
 constexpr size_t      HTTP_MAX_RESPONSE_BYTES         = 4096U;
@@ -251,11 +252,7 @@ constexpr uint32_t    AUTH_AUDIT_RATE_LIMIT_MS        = 2000UL;
 constexpr uint32_t    TASK_AUTH_WORKER_STACK_BYTES    = 4096UL;
 constexpr uint8_t     TASK_AUTH_WORKER_PRIORITY       = 1U;
 constexpr size_t      AUTH_WORKER_QUEUE_DEPTH         = 4U;
-#if defined(ENABLE_BLE) && (ENABLE_BLE == 0)
-constexpr uint8_t     TLS_MAX_CONCURRENT_SOCKETS      = 2U;       // Phase 18 prod-wifi (~103 KiB idle heap): 1 WSS + 1 parallel REST/asset TLS 1.2 socket
-#else
-constexpr uint8_t     TLS_MAX_CONCURRENT_SOCKETS      = 1U;       // Phase 18 HW-DEF-05: 1 active TLS 1.2 session (+LRU purge) when BLE is compiled in
-#endif
+constexpr uint8_t     TLS_MAX_CONCURRENT_SOCKETS      = 1U;       // 0 B PSRAM ceiling (~42 KiB/mbedTLS session): strictly 1 active TLS socket + LRU purge + HTTP/1.1 Keep-Alive
 
 // Phase 15: Bluetooth Low Energy (NimBLE) bounded protocol & security limits (0 B PSRAM)
 static constexpr uint8_t  BLE_PROTOCOL_VERSION           = 1U;

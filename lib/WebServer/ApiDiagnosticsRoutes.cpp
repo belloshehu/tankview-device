@@ -5,7 +5,7 @@
 
 #include "ApiResponse.h"
 
-#if ENABLE_EXTENDED_DIAGNOSTICS
+#if ENABLE_EXTENDED_DIAGNOSTICS && !ENABLE_WEB_READONLY_MONITOR
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -19,7 +19,7 @@
 namespace tankview {
 namespace api {
 
-#if ENABLE_EXTENDED_DIAGNOSTICS
+#if ENABLE_EXTENDED_DIAGNOSTICS && !ENABLE_WEB_READONLY_MONITOR
 
 namespace {
 
@@ -419,7 +419,7 @@ bool ApiRouter::dispatchDiagnosticsAndMaintenanceRoutes(const char* sub, const A
     return true;
 }
 
-#else  // !ENABLE_EXTENDED_DIAGNOSTICS
+#elif !ENABLE_WEB_READONLY_MONITOR  // !ENABLE_EXTENDED_DIAGNOSTICS
 
 bool ApiRouter::dispatchDiagnosticsAndMaintenanceRoutes(const char* sub, const ApiRequest& req,
                                                         ApiResponse& resp) {
@@ -431,6 +431,13 @@ bool ApiRouter::dispatchDiagnosticsAndMaintenanceRoutes(const char* sub, const A
         "Extended predictive maintenance diagnostics are disabled in this production profile",
         req.identity.requestId);
     return true;
+}
+
+#else
+
+bool ApiRouter::dispatchDiagnosticsAndMaintenanceRoutes(const char*, const ApiRequest&,
+                                                        ApiResponse&) {
+    return false;
 }
 
 #endif  // ENABLE_EXTENDED_DIAGNOSTICS

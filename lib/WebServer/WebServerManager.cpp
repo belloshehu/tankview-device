@@ -105,6 +105,7 @@ void WebServerManager::tick(const tasks::MulticoreDiagnosticsSnapshot* mcDiag) {
 
     // Refresh thread-safe telemetry snapshots & publish coalesced WS frames if running
     const telemetry::TelemetryPublishMask mask = telemetry_.refresh(mcDiag);
+#if ENABLE_WEBSOCKET
     const telemetry::AggregatedTelemetrySnapshot snap = telemetry_.getSnapshot();
 
     if (transport_.isRunning()) {
@@ -117,6 +118,9 @@ void WebServerManager::tick(const tasks::MulticoreDiagnosticsSnapshot* mcDiag) {
 
         wsManager_.tick(snap);
     }
+#else
+    (void)mask;
+#endif
 }
 
 void WebServerManager::forceStop() {

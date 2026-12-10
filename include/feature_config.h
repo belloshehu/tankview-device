@@ -35,8 +35,23 @@
 #define ENABLE_WEB_SERVER 1
 #endif
 
+// Strictly read-only lightweight web monitoring interface in production builds:
+// serves ONLY GET / (vanilla animated monitor) and GET /api/v1/public/status.
+// Configuration, pump control, calibration, and admin management move to BLE & GLCD.
+#ifndef ENABLE_WEB_READONLY_MONITOR
+#if TANKVIEW_PROD_BUILD
+#define ENABLE_WEB_READONLY_MONITOR 1
+#else
+#define ENABLE_WEB_READONLY_MONITOR 0
+#endif
+#endif
+
 #ifndef ENABLE_WEBSOCKET
+#if ENABLE_WEB_READONLY_MONITOR
+#define ENABLE_WEBSOCKET 0
+#else
 #define ENABLE_WEBSOCKET 1
+#endif
 #endif
 
 // Heavy analytics, bulk CSV/JSON export, extended maintenance baselines & dev mocks
@@ -121,6 +136,7 @@ namespace features {
 
 struct CompileTimeFeatureMask {
     bool webServer;
+    bool webReadOnlyMonitor;
     bool webSocket;
     bool historicalAnalytics;
     bool historicalExport;
@@ -133,6 +149,7 @@ struct CompileTimeFeatureMask {
 inline CompileTimeFeatureMask getCompileTimeFeatures() {
     return CompileTimeFeatureMask{
         ENABLE_WEB_SERVER != 0,
+        ENABLE_WEB_READONLY_MONITOR != 0,
         ENABLE_WEBSOCKET != 0,
         ENABLE_HISTORICAL_ANALYTICS != 0,
         ENABLE_HISTORICAL_EXPORT != 0,

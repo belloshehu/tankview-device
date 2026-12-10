@@ -1,6 +1,7 @@
 #include "ApiRouter.h"
 #include "feature_config.h"
 
+#if !ENABLE_WEB_READONLY_MONITOR
 #include <stdio.h>
 #include <string.h>
 
@@ -1475,3 +1476,4 @@ void ApiRouter::handlePutSystemProfile(const ApiRequest& req, ApiResponse& resp)
 
 }  // namespace api
 }  // namespace tankview
+#endif

@@ -29,6 +29,7 @@
 namespace tankview {
 namespace api {
 
+#if !ENABLE_WEB_READONLY_MONITOR
 namespace {
 
 bool isContentTypeJson(const char* ct) {
@@ -87,9 +88,11 @@ const char* floatRoleToApiStr(sensors::FloatSwitchRole r) {
 }
 
 }  // namespace
+#endif  // !ENABLE_WEB_READONLY_MONITOR
 
 ApiRouter::ApiRouter(const ApiServiceDeps& deps)
     : deps_(deps),
+#if !ENABLE_WEB_READONLY_MONITOR
       calSession_{},
       calSessionSeq_(0UL),
 #if ENABLE_HISTORICAL_ANALYTICS
@@ -97,17 +100,24 @@ ApiRouter::ApiRouter(const ApiServiceDeps& deps)
 #else
       energyConfig_{},
 #endif
+#endif
       totalRequests_(0UL),
       validationErrors_(0UL) {
+#if !ENABLE_WEB_READONLY_MONITOR
     memset(histChunk_, 0, sizeof(histChunk_));
+#endif
 }
 
 bool ApiRouter::isCalibrationSessionActive() const {
+#if ENABLE_WEB_READONLY_MONITOR
+    return false;
+#else
     if (!calSession_.active || deps_.clock == nullptr) {
         return false;
     }
     const hal::TimeMs nowMs = deps_.clock->millis();
     return static_cast<int32_t>(nowMs - calSession_.expiresAtMs) < 0;
+#endif
 }
 
 uint32_t ApiRouter::getCurrentConfigRevision() const {
@@ -242,6 +252,7 @@ bool ApiRouter::ensureAuthAndRate(const ApiRequest& req, ApiResponse& resp,
     return true;
 }
 
+#if !ENABLE_WEB_READONLY_MONITOR
 bool ApiRouter::validateJsonBody(const ApiRequest& req, ApiResponse& resp, const char* reqId) {
     if (req.payloadTooLarge || req.bodyLen > app_config::HTTP_MAX_REQUEST_BODY_BYTES) {
         ++validationErrors_;
@@ -300,6 +311,7 @@ bool ApiRouter::checkConfigRevision(const char* body, size_t bodyLen, ApiRespons
     }
     return true;
 }
+#endif  // !ENABLE_WEB_READONLY_MONITOR
 
 void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
     ++totalRequests_;
@@ -338,6 +350,26 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
     security::AuthContext auth{};
     const char* sub = p + 7U;  // Part after "/api/v1"
 
+#if ENABLE_WEB_READONLY_MONITOR
+    // Strictly read-only production web monitoring surface:
+    // ONLY GET /api/v1/public/status is permitted over HTTP. All pump control, configuration,
+    // calibration, auth, OTA, and diagnostic operations are disabled on HTTP (managed via BLE/GLCD).
+    if (req.method != HttpMethod::HTTP_M_GET) {
+        ApiResponseHelper::writeError(resp, 405U, "READ_ONLY_INTERFACE",
+                                      "Web interface is strictly read-only", reqId);
+        return;
+    }
+    if (strcmp(sub, "/public/status") == 0) {
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
+                              ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
+            handleGetPublicStatus(req, resp);
+        }
+        return;
+    }
+    ApiResponseHelper::writeError(resp, 404U, "ENDPOINT_NOT_FOUND",
+                                  "Requested /api/v1 route is not available", reqId);
+    return;
+#else
     // Phase 10 Authentication, User Management, Recovery & Security Audit routes
     if (dispatchAuthAndUserRoutes(sub, req, resp)) {
         return;
@@ -397,6 +429,17 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
         if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
                               ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
             handleGetPublicHome(req, resp);
+        }
+        return;
+    }
+    if (strcmp(sub, "/public/status") == 0) {
+        if (req.method != HttpMethod::HTTP_M_GET) {
+            ApiResponseHelper::writeError(resp, 405U, "METHOD_NOT_ALLOWED", "Use GET", reqId);
+            return;
+        }
+        if (ensureAuthAndRate(req, resp, security::EndpointAccessLevel::ACCESS_PUBLIC, false,
+                              ratelimit::RateLimitCategory::RL_HTTP_GENERAL, auth)) {
+            handleGetPublicStatus(req, resp);
         }
         return;
     }
@@ -1060,8 +1103,256 @@ void ApiRouter::handleRequest(const ApiRequest& req, ApiResponse& resp) {
 
     ApiResponseHelper::writeError(resp, 404U, "ENDPOINT_NOT_FOUND",
                                   "Requested /api/v1 route does not exist", reqId);
+#endif  // !ENABLE_WEB_READONLY_MONITOR
 }
 
+// ============================================================================
+// Compact Strictly Read-Only Public Monitoring Endpoint (GET /api/v1/public/status)
+// ============================================================================
+void ApiRouter::handleGetPublicStatus(const ApiRequest& req, ApiResponse& resp) {
+    JsonWriter w(resp.bodyBuf, resp.bodyCap);
+    ApiResponseHelper::beginSuccess(w);
+    w.beginObject();
+    w.keyString("deviceName",
+                deps_.identity != nullptr ? deps_.identity->getInfo().deviceName : FW_PRODUCT_NAME);
+    w.keyString("deviceId", deps_.identity != nullptr ? deps_.identity->getDeviceId() : "TV-UNKNOWN");
+    const uint32_t uptimeSec = deps_.clock != nullptr ? (deps_.clock->millis() / 1000UL) : 0UL;
+    w.keyUInt("uptimeSec", uptimeSec);
+
+    bool installationVerified = false;
+    bool primarySensorHealthy = false;
+    bool isFloatOnly          = true;
+
+    w.key("water");
+    w.beginObject();
+    if (deps_.sensorManager != nullptr) {
+        const sensors::SensorSystemConfiguration& sc = deps_.sensorManager->getConfig();
+        const sensors::SensorMeasurement& m          = deps_.sensorManager->getActiveMeasurement();
+        installationVerified                         = sc.installationVerified;
+        primarySensorHealthy =
+            m.measurementValid && (m.health == sensors::SensorHealthState::HEALTHY);
+        isFloatOnly = (sc.primaryType == sensors::SensorType::FLOAT_SWITCH ||
+                       m.sensorType == sensors::SensorType::FLOAT_SWITCH);
+
+        const hal::TimeMs nowMs = deps_.clock != nullptr ? deps_.clock->millis() : 0UL;
+        const uint32_t ageMs    = (nowMs >= m.timestampMs) ? (nowMs - m.timestampMs) : 0UL;
+        const bool isStale      = (ageMs > app_config::SENSOR_DEFAULT_STALE_MS);
+        const bool validLive    = m.measurementValid && !isStale;
+
+        const char* sourceCls = "UNAVAILABLE";
+        if (!m.measurementValid) {
+            sourceCls = "UNAVAILABLE";
+        } else if (isStale) {
+            sourceCls = "STALE";
+        } else if (m.source == sensors::MeasurementSource::ESTIMATED) {
+            sourceCls = "ESTIMATED";
+        } else if (sc.primaryType == sensors::SensorType::RESISTIVE_REED ||
+                   m.category == sensors::MeasurementCategory::DISCRETE) {
+            sourceCls = "DISCRETE";
+        } else {
+            sourceCls = "MEASURED";
+        }
+
+        const char* sensorSimple = "UNAVAILABLE";
+        if (m.calibrationStatus == sensors::CalibrationStatus::UNCALIBRATED && !isFloatOnly) {
+            sensorSimple = "CALIBRATION_NEEDED";
+        } else if (validLive && m.health == sensors::SensorHealthState::HEALTHY) {
+            sensorSimple = "GOOD";
+        } else if (m.measurementValid) {
+            sensorSimple = "CHECK_SENSOR";
+        }
+
+        w.keyString("sensorType", ApiResponseHelper::sensorTypeToApiStr(sc.primaryType));
+        w.keyString("sensorStatus", sensorSimple);
+        w.keyBool("measurementValid", validLive);
+        w.keyString("source", sourceCls);
+        w.keyUInt("ageMs", ageMs);
+
+        if (sc.tankConfig.capacityLiters > 0.0f) {
+            w.keyFloat("capacityLiters", sc.tankConfig.capacityLiters, 1U);
+        } else {
+            w.keyNull("capacityLiters");
+        }
+
+        // Strict sensor honesty: NEVER fabricate percentage or volume from a binary float switch!
+        if (isFloatOnly) {
+            w.keyNull("levelPct");
+            w.keyNull("volumeLiters");
+            const char* fState = "UNAVAILABLE";
+            if (validLive && m.thresholdReached.hasValue() && installationVerified) {
+                const sensors::FloatSwitchConfig& fc = sc.floatConfig;
+                const bool active                    = m.thresholdReached.value;
+                if (fc.controlMode == sensors::FloatControlMode::CABLE_HYSTERESIS) {
+                    const bool fillDemand = fc.activeMeansFillDemand ? active : !active;
+                    fState = fillDemand
+                                 ? (fc.role == sensors::FloatSwitchRole::LOW_LEVEL ? "LOW"
+                                                                                   : "BELOW_FULL")
+                                 : "FULL";
+                } else if (fc.controlMode == sensors::FloatControlMode::FIXED_LOW_LEVEL ||
+                           fc.role == sensors::FloatSwitchRole::LOW_LEVEL) {
+                    const bool isLow = fc.detectsAtOrAbove ? !active : active;
+                    fState           = isLow ? "LOW" : "BELOW_FULL";
+                } else {
+                    const bool isFull = fc.detectsAtOrAbove ? active : !active;
+                    fState            = isFull ? "FULL" : "BELOW_FULL";
+                }
+            }
+            w.keyString("floatState", fState);
+        } else {
+            w.keyOptionalFloat("levelPct", validLive && m.waterLevelPct.hasValue(),
+                               m.waterLevelPct.valueOr(0.0f), 1U);
+            w.keyOptionalFloat("volumeLiters", validLive && m.waterVolumeLiters.hasValue(),
+                               m.waterVolumeLiters.valueOr(0.0f), 1U);
+            w.keyNull("floatState");
+        }
+
+        // Advisory predictive interpolation (explicitly separated from direct measurement)
+        bool hasEst = false;
+        float estPct = 0.0f;
+        if (deps_.predictionEngine != nullptr) {
+            const prediction::PredictionTelemetrySnapshot& pt =
+                deps_.predictionEngine->getTelemetry();
+            if (pt.estimatedLevelAvailable &&
+                pt.levelSource == prediction::EstimationSource::ESTIMATED_WATER_BALANCE) {
+                hasEst = true;
+                estPct = pt.estimatedLevelPct;
+            }
+        }
+        w.keyOptionalFloat("estimatedLevelPct", hasEst, estPct, 1U);
+    } else {
+        w.keyString("sensorType", "FLOAT_SWITCH");
+        w.keyString("sensorStatus", "UNAVAILABLE");
+        w.keyBool("measurementValid", false);
+        w.keyString("source", "UNAVAILABLE");
+        w.keyUInt("ageMs", 0UL);
+        w.keyNull("capacityLiters");
+        w.keyNull("levelPct");
+        w.keyNull("volumeLiters");
+        w.keyString("floatState", "UNAVAILABLE");
+        w.keyNull("estimatedLevelPct");
+    }
+    w.endObject();
+
+    bool pumpLockedOut        = false;
+    bool safetyShutdownActive = false;
+    if (deps_.safetyManager != nullptr) {
+        const safety::SafetyTelemetrySnapshot sf = deps_.safetyManager->getTelemetrySnapshot();
+        pumpLockedOut                            = sf.lockoutActive;
+        safetyShutdownActive =
+            (sf.safetyState == safety::SafetyState::LOCKOUT ||
+             sf.safetyState == safety::SafetyState::SHUTDOWN_REQUIRED);
+    }
+
+    w.key("pump");
+    w.beginObject();
+    bool pumpRunning = false;
+    if (deps_.pumpController != nullptr) {
+        const pump::PumpTelemetrySnapshot pt = deps_.pumpController->getTelemetrySnapshot();
+        pumpRunning                          = pt.commandedRelayOn;
+        const char* simpleState              = "OFF";
+        if (pumpLockedOut || safetyShutdownActive) {
+            simpleState = "STOPPED_PROTECTION";
+        } else if (pt.commandedRelayOn) {
+            simpleState = "RUNNING";
+        } else if (pt.cooldownRemainingSec > 0UL) {
+            simpleState = "COOLDOWN";
+        }
+        const char* simpleMode = "OFF";
+        if (pt.operatingMode == pump::PumpMode::AUTOMATIC) {
+            simpleMode = "AUTOMATIC";
+        } else if (pt.operatingMode == pump::PumpMode::MANUAL) {
+            simpleMode = "MANUAL";
+        }
+        w.keyString("state", simpleState);
+        w.keyString("mode", simpleMode);
+        w.keyBool("running", pumpRunning);
+
+        const bool timeSynced =
+            (deps_.timeService != nullptr && deps_.timeService->hasValidWallClock());
+        if (timeSynced && deps_.storageManager != nullptr) {
+            stats::HistoricalAggregateSummary daySum{};
+            if (deps_.storageManager->computeAggregate(
+                    stats::AggregationWindowMode::CALENDAR_DAILY, daySum) ==
+                storage::StorageResult::SUCCESS) {
+                w.keyUInt("todayDurationSec",
+                          static_cast<uint32_t>(daySum.totalPumpingDurationSec) +
+                              pt.currentRuntimeSec);
+                w.keyBool("todayDurationReliable", true);
+            } else {
+                w.keyNull("todayDurationSec");
+                w.keyBool("todayDurationReliable", false);
+            }
+        } else if (uptimeSec <= 86400UL) {
+            w.keyUInt("todayDurationSec", pt.totalCommandedRuntimeSec);
+            w.keyBool("todayDurationReliable", true);
+        } else {
+            w.keyNull("todayDurationSec");
+            w.keyBool("todayDurationReliable", false);
+        }
+    } else {
+        w.keyString("state", "OFF");
+        w.keyString("mode", "OFF");
+        w.keyBool("running", false);
+        w.keyNull("todayDurationSec");
+        w.keyBool("todayDurationReliable", false);
+    }
+    w.endObject();
+
+    w.key("estimate");
+    w.beginObject();
+    if (deps_.predictionEngine != nullptr) {
+        const prediction::PredictionTelemetrySnapshot& pt = deps_.predictionEngine->getTelemetry();
+        if (pumpRunning && pt.timeToFullAvailable) {
+            w.keyBool("available", true);
+            w.keyString("targetLabel", "Full");
+            w.keyFloat("timeToTargetSec", pt.timeToFullSec, 0U);
+            w.keyString("source", "ESTIMATED");
+        } else if (!pumpRunning && pt.timeToRefillAvailable) {
+            w.keyBool("available", true);
+            w.keyString("targetLabel", "Next refill");
+            w.keyFloat("timeToTargetSec", pt.timeToRefillSec, 0U);
+            w.keyString("source", "ESTIMATED");
+        } else {
+            w.keyBool("available", false);
+            w.keyNull("targetLabel");
+            w.keyNull("timeToTargetSec");
+            w.keyString("source", "UNAVAILABLE");
+        }
+    } else {
+        w.keyBool("available", false);
+        w.keyNull("targetLabel");
+        w.keyNull("timeToTargetSec");
+        w.keyString("source", "UNAVAILABLE");
+    }
+    w.endObject();
+
+    const fault::FaultManager* fm =
+        (deps_.safetyManager != nullptr) ? &deps_.safetyManager->getFaultManager() : nullptr;
+    const fault::DomesticHealthSummary hSum = fault::DomesticFaultTranslator::summarize(
+        fm, pumpLockedOut, safetyShutdownActive, installationVerified, primarySensorHealthy);
+    w.key("health");
+    w.beginObject();
+    w.keyString("category", hSum.categoryCode);
+    w.keyString("label", hSum.categoryLabel);
+    w.key("warnings");
+    w.beginArray();
+    for (size_t i = 0U; i < hSum.warningCount; ++i) {
+        w.beginObject();
+        w.keyString("title", hSum.warnings[i].title);
+        w.keyString("message", hSum.warnings[i].message);
+        w.keyString("action", hSum.warnings[i].action);
+        w.keyBool("isProtectionStop", hSum.warnings[i].isProtectionStop);
+        w.endObject();
+    }
+    w.endArray();
+    w.endObject();
+
+    w.keyBool("bleAvailable", ENABLE_BLE != 0);
+    w.endObject();
+    ApiResponseHelper::endSuccess(w, resp, 200U, req.identity.requestId, getCurrentConfigRevision());
+}
+
+#if !ENABLE_WEB_READONLY_MONITOR
 // ============================================================================
 // Device Routes (Section 9 — Minimal Public Non-Sensitive Info)
 // ============================================================================
@@ -2770,6 +3061,7 @@ void ApiRouter::handlePostFaultReset(const ApiRequest& req, ApiResponse& resp,
     w.endObject();
     ApiResponseHelper::endSuccess(w, resp, 202U, reqId, getCurrentConfigRevision());
 }
+#endif  // !ENABLE_WEB_READONLY_MONITOR
 
 }  // namespace api
 }  // namespace tankview

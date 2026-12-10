@@ -58,3 +58,18 @@ Compiling out multi-user CRUD handlers (`ENABLE_MULTI_USER_MANAGEMENT=0`, `AUTH_
 | `esp32dev` (Dev) Flash | `1,628,656 B` | `1,637,949 B` | `+9,293 B` | `96.13%` of `1,664 KiB` `app0` |
 | `esp32dev` (Dev) Static DRAM | `123,920 B` | `123,944 B` | `+24 B` | `37.82%` of `320 KiB` |
 | `webui` Staged (`data/www/`, `PROD_LITE`) | `94,109 B` (`91.90 KiB`) | **`96,576 B` (`94.31 KiB`)** | `+2.41 KiB` (adds 6-step Setup Wizard + Display & Security pages while removing Chart.js from Home) | `49.1%` of `192 KiB` `webui` (`97.69 KiB` free) |
+
+---
+
+## 6. Lightweight Read-Only Web Monitor Delta (`[COMPILE-TIME MEASURED]`, 2026-12-10)
+
+Replacing the Preact/Tailwind/Vite admin dashboard with the zero-dependency vanilla HTML/CSS/JS/SVG read-only monitor (`web/` → `data/www/index.html.gz`), compiling out all web-based administrative/mutation/WebSocket/HTTPS routes under `ENABLE_WEB_READONLY_MONITOR=1` and `ENABLE_WEBSOCKET=0` (while retaining full BLE, GLCD, Safety, Pump, Prediction, and Auth services), yielded major reductions across Flash, static DRAM, LittleFS, and runtime heap:
+
+| Profile / Asset | Before (Phase 18.1 + HW UX Fixes) | After (Read-Only Monitor) | Delta | `%` of Limit |
+|---|---:|---:|---:|---:|
+| `esp32dev_prod_wifi` Flash | `1,342,393 B` | **`1,142,453 B`** | **`-199,940 B` (`-14.9%`)** | `67.0%` of `1,664 KiB` `app0` (`548.32 KiB` free) |
+| `esp32dev_prod_wifi` Static DRAM | `96,772 B` | **`93,392 B`** | **`-3,380 B` (`-3.5%`)** | `28.5%` of `320 KiB` |
+| `esp32dev_prod_connected` (Wi-Fi + BLE) Flash | `1,608,081 B` | **`1,416,817 B`** | **`-191,264 B` (`-11.9%`)** | `83.1%` of `1,664 KiB` `app0` (`280.39 KiB` free) |
+| `esp32dev_prod_connected` Static DRAM | `111,480 B` | **`108,112 B`** | **`-3,368 B` (`-3.0%`)** | `33.0%` of `320 KiB` |
+| `esp32dev` (Dev Preserved) Flash | `1,637,949 B` | `1,641,681 B` | `+3,732 B` (adds `/api/v1/public/status` alongside full dev API) | `96.3%` of `1,664 KiB` `app0` |
+| `webui` Staged (`data/www/`) | `91,106 B` (`88.97 KiB`, 14 files) | **`9,548 B` (`9.32 KiB`, 2 files; `index.html.gz` = `8.80 KiB`)** | **`-81,558 B` (`-89.5%`)** | `4.86%` of `192 KiB` `webui` (`182.68 KiB` free) |

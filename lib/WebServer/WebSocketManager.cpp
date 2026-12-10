@@ -10,6 +10,41 @@
 namespace tankview {
 namespace ws {
 
+#if !ENABLE_WEBSOCKET
+
+WebSocketManager::WebSocketManager(const hal::IClock& clock, security::SecurityMiddleware& security,
+                                   ratelimit::RateLimiter& rateLimiter)
+    : clock_(clock),
+      security_(security),
+      rateLimiter_(rateLimiter),
+      sink_(nullptr),
+      authManager_(nullptr),
+      sequence_(0UL),
+      totalConnections_(0UL),
+      rejectedAuth_(0UL),
+      rejectedLimit_(0UL),
+      messagesPublished_(0UL),
+      messagesDropped_(0UL),
+      slowEvicted_(0UL),
+      idleDisconnected_(0UL) {}
+
+uint16_t WebSocketManager::handleConnect(int, const security::RequestIdentity&) { return 404U; }
+void WebSocketManager::handleDisconnect(int) {}
+void WebSocketManager::handleIncomingText(int, const char*, size_t,
+                                          const telemetry::AggregatedTelemetrySnapshot&) {}
+void WebSocketManager::publishTelemetryMask(const telemetry::AggregatedTelemetrySnapshot&,
+                                            const telemetry::TelemetryPublishMask&) {}
+void WebSocketManager::publishCommandResult(const commands::CommandResultRecord&,
+                                            const telemetry::AggregatedTelemetrySnapshot&) {}
+void WebSocketManager::tick(const telemetry::AggregatedTelemetrySnapshot&) {}
+void WebSocketManager::disconnectAll() {}
+WsServerStats WebSocketManager::getStats() const { return WsServerStats{}; }
+size_t WebSocketManager::getActiveClientCount() const { return 0U; }
+bool WebSocketManager::isClientConnected(int) const { return false; }
+uint32_t WebSocketManager::getClientSubscriptionMask(int) const { return 0UL; }
+
+#else
+
 WebSocketManager::WebSocketManager(const hal::IClock& clock, security::SecurityMiddleware& security,
                                    ratelimit::RateLimiter& rateLimiter)
     : clock_(clock),
@@ -557,6 +592,8 @@ uint32_t WebSocketManager::getClientSubscriptionMask(int clientFd) const {
     const ClientSlot* c = findClient(clientFd);
     return (c != nullptr) ? c->subMask : 0UL;
 }
+
+#endif  // ENABLE_WEBSOCKET
 
 }  // namespace ws
 }  // namespace tankview

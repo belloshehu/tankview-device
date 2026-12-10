@@ -49,7 +49,8 @@ Esp32HttpServerTransport::Esp32HttpServerTransport()
       tlsKeyPem_(nullptr),
       tlsCertCap_(0U),
       tlsKeyCap_(0U),
-      server_(nullptr)
+      server_(nullptr),
+      redirectServer_(nullptr)
 #endif
 {}
 
@@ -102,6 +103,8 @@ const char* Esp32HttpServerTransport::mapStatusLine(uint16_t code) {
             return "422 Unprocessable Content";
         case 429U:
             return "429 Too Many Requests";
+        case 501U:
+            return "501 Not Implemented";
         case 503U:
             return "503 Service Unavailable";
         case 500U:
@@ -163,6 +166,49 @@ void Esp32HttpServerTransport::extractIdentity(httpd_req_t* req, uint32_t seq,
     if (httpd_req_get_hdr_value_len(req, "X-CSRF-Token") > 0U) {
         httpd_req_get_hdr_value_str(req, "X-CSRF-Token", outId.csrfToken, sizeof(outId.csrfToken));
     }
+}
+
+esp_err_t Esp32HttpServerTransport::handleHttpRedirectRequest(httpd_req_t* req) {
+    char host[64] = {0};
+    if (httpd_req_get_hdr_value_len(req, "Host") > 0U) {
+        httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host));
+    }
+    // Strip any explicit :80 port and reject control/whitespace characters to prevent header injection
+    char safeHost[64] = {0};
+    size_t outIdx = 0U;
+    for (size_t i = 0U; host[i] != '\0' && outIdx + 1U < sizeof(safeHost); ++i) {
+        const unsigned char c = static_cast<unsigned char>(host[i]);
+        if (c == ':') {
+            break;
+        }
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '.' || c == '-') {
+            safeHost[outIdx++] = static_cast<char>(c);
+        }
+    }
+    safeHost[outIdx] = '\0';
+    if (safeHost[0] == '\0') {
+        strncpy(safeHost, app_config::WIFI_AP_DEFAULT_IP, sizeof(safeHost) - 1U);
+    }
+
+    char location[192] = {0};
+    const char* uri = (req->uri != nullptr && req->uri[0] == '/') ? req->uri : "/";
+    snprintf(location, sizeof(location), "https://%s%.96s", safeHost, uri);
+
+    httpd_resp_set_status(req, "302 Found");
+    httpd_resp_set_hdr(req, "Location", location);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "Connection", "close");
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+
+    char body[256] = {0};
+    snprintf(body, sizeof(body),
+             "<!doctype html><meta http-equiv=\"refresh\" content=\"0;url=%s\">"
+             "<p>Redirecting to <a href=\"%s\">TankView HTTPS</a>...</p>",
+             location, location);
+    httpd_resp_sendstr(req, body);
+    vTaskDelay(1);
+    return ESP_OK;
 }
 
 esp_err_t Esp32HttpServerTransport::handleApiRequest(httpd_req_t* req) {
@@ -280,6 +326,7 @@ esp_err_t Esp32HttpServerTransport::handleApiRequest(httpd_req_t* req) {
     free(respBuf);
     free(apiRespPtr);
     free(apiReqPtr);
+    vTaskDelay(1);  // Guarantee Core 0 IDLE0 resets TWDT between back-to-back requests
     return ESP_OK;
 }
 
@@ -411,9 +458,16 @@ esp_err_t Esp32HttpServerTransport::handleStaticRequest(httpd_req_t* req) {
     if (desc.mimeType != nullptr && strncmp(desc.mimeType, "text/html", 9U) == 0) {
         httpd_resp_set_hdr(
             req, "Content-Security-Policy",
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+#if ENABLE_WEB_READONLY_MONITOR
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; connect-src 'self'; object-src 'none'; "
+            "base-uri 'self'; frame-ancestors 'none'"
+#else
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; "
-            "base-uri 'self'; frame-ancestors 'none'");
+            "base-uri 'self'; frame-ancestors 'none'"
+#endif
+        );
         httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
         httpd_resp_set_hdr(req, "Referrer-Policy", "no-referrer");
     }
@@ -456,6 +510,7 @@ esp_err_t Esp32HttpServerTransport::handleStaticRequest(httpd_req_t* req) {
     if (httpd_resp_send_chunk(req, nullptr, 0) != ESP_OK) {
         return ESP_FAIL;
     }
+    vTaskDelay(1);  // Yield to Core 0 IDLE0 after streaming static file
     return ESP_OK;
 }
 
@@ -528,7 +583,7 @@ bool Esp32HttpServerTransport::start(uint16_t port, const HttpTransportHandlers&
 
     bool started = false;
 
-#ifdef CONFIG_ESP_HTTPS_SERVER_ENABLE
+#if defined(CONFIG_ESP_HTTPS_SERVER_ENABLE) && !ENABLE_WEB_READONLY_MONITOR
     // Phase 10 DEC-SEC-01: load per-device cert + private key ONLY from NVS tv_tls (never universal!)
     if (tlsKv_ != nullptr && transportSec_ != nullptr &&
         tlsKv_->hasKey(auth::TransportSecurityManager::kKvNamespace,
@@ -580,6 +635,8 @@ bool Esp32HttpServerTransport::start(uint16_t port, const HttpTransportHandlers&
             sslCfg.httpd.max_open_sockets = app_config::TLS_MAX_CONCURRENT_SOCKETS;
             sslCfg.httpd.max_uri_handlers = 12U;
             sslCfg.httpd.lru_purge_enable = true;
+            sslCfg.httpd.recv_wait_timeout = 3U;
+            sslCfg.httpd.send_wait_timeout = 3U;
             sslCfg.httpd.uri_match_fn     = httpd_uri_match_wildcard;
             sslCfg.port_secure            = (port == 80U) ? 443U : port;
             sslCfg.cacert_pem             = tlsCertPem_;
@@ -621,8 +678,10 @@ bool Esp32HttpServerTransport::start(uint16_t port, const HttpTransportHandlers&
         cfg.task_priority    = app_config::HTTP_SERVER_TASK_PRIORITY;
         cfg.stack_size       = app_config::HTTP_SERVER_STACK_BYTES;
         cfg.max_open_sockets = app_config::HTTP_MAX_OPEN_SOCKETS;
-        cfg.max_uri_handlers = 12U;
+        cfg.max_uri_handlers = ENABLE_WEB_READONLY_MONITOR ? 4U : 12U;
         cfg.lru_purge_enable = true;
+        cfg.recv_wait_timeout = 3U;
+        cfg.send_wait_timeout = 3U;
         cfg.uri_match_fn     = httpd_uri_match_wildcard;
 
         const esp_err_t rc = httpd_start(&server_, &cfg);
@@ -635,6 +694,28 @@ bool Esp32HttpServerTransport::start(uint16_t port, const HttpTransportHandlers&
         }
     }
 
+#if ENABLE_WEB_READONLY_MONITOR
+    // Strictly read-only production HTTP surface (Option 1A):
+    // Register ONLY GET /api/v1* (serves exclusively /api/v1/public/status) and GET /* (static monitor).
+    // No POST/PUT/PATCH/DELETE, no WebSocket /ws/v1, no firmware upload, no admin routes.
+    httpd_uri_t apiGetUri{};
+    apiGetUri.uri      = "/api/v1*";
+    apiGetUri.method   = HTTP_GET;
+    apiGetUri.handler  = handleApiRequest;
+    apiGetUri.user_ctx = this;
+    httpd_register_uri_handler(server_, &apiGetUri);
+
+    httpd_uri_t staticUri{};
+    staticUri.uri      = "/*";
+    staticUri.method   = HTTP_GET;
+    staticUri.handler  = handleStaticRequest;
+    staticUri.user_ctx = this;
+    httpd_register_uri_handler(server_, &staticUri);
+
+    running_ = true;
+    printf("[HTTP] started port=%u mode=READONLY_HTTP\n", static_cast<unsigned>(port));
+    return true;
+#else
     // 1. Register /ws/v1 first before wildcard routes
     httpd_uri_t wsUri{};
     wsUri.uri          = "/ws/v1";
@@ -674,17 +755,51 @@ bool Esp32HttpServerTransport::start(uint16_t port, const HttpTransportHandlers&
     staticUri.user_ctx = this;
     httpd_register_uri_handler(server_, &staticUri);
 
+    // 4. When HTTPS (:443) is active, start a minimal zero-TLS Port 80 redirector so typing
+    //    `192.168.4.1` or `http://192.168.4.1` in any smartphone browser automatically lands
+    //    on `https://192.168.4.1/` (zero API endpoints exposed over plain HTTP!).
+    if (tlsActive_ && port == 80U && redirectServer_ == nullptr) {
+        httpd_config_t rcfg   = HTTPD_DEFAULT_CONFIG();
+        rcfg.server_port      = 80U;
+        rcfg.ctrl_port        = 32769U;
+        rcfg.core_id          = 0;
+        rcfg.task_priority    = 1U;
+        rcfg.stack_size       = 3072U;
+        rcfg.max_open_sockets = 2U;
+        rcfg.max_uri_handlers = 2U;
+        rcfg.lru_purge_enable = true;
+        rcfg.recv_wait_timeout = 3U;
+        rcfg.send_wait_timeout = 3U;
+        rcfg.uri_match_fn     = httpd_uri_match_wildcard;
+        if (httpd_start(&redirectServer_, &rcfg) == ESP_OK) {
+            httpd_uri_t redirUri{};
+            redirUri.uri      = "/*";
+            redirUri.method   = HTTP_GET;
+            redirUri.handler  = handleHttpRedirectRequest;
+            redirUri.user_ctx = this;
+            httpd_register_uri_handler(redirectServer_, &redirUri);
+        } else {
+            redirectServer_ = nullptr;
+        }
+    }
+
     running_ = true;
-    printf("[HTTP] started port=%u tls=%s\n",
+    printf("[HTTP] started port=%u tls=%s redir80=%s\n",
            static_cast<unsigned>(tlsActive_ && port == 80U ? 443U : port),
-           tlsActive_ ? "HTTPS" : "HTTP_ONLY");
+           tlsActive_ ? "HTTPS" : "HTTP_ONLY",
+           redirectServer_ != nullptr ? "ON" : "OFF");
     return true;
+#endif
 }
 
 void Esp32HttpServerTransport::stop() {
-    const bool wasRunning = running_ || (server_ != nullptr);
+    const bool wasRunning = running_ || (server_ != nullptr) || (redirectServer_ != nullptr);
+    if (redirectServer_ != nullptr) {
+        httpd_stop(redirectServer_);
+        redirectServer_ = nullptr;
+    }
     if (server_ != nullptr) {
-#ifdef CONFIG_ESP_HTTPS_SERVER_ENABLE
+#if defined(CONFIG_ESP_HTTPS_SERVER_ENABLE) && !ENABLE_WEB_READONLY_MONITOR
         if (tlsActive_) {
             httpd_ssl_stop(server_);
         } else {

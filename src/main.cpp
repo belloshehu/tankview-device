@@ -645,6 +645,13 @@ void serialWriteLine(const char *line) {
 void updateIndicatorFromSafetyAndPump() {
   const SafetyState sst = gSafetyManager.getSafetyState();
   const PumpState pst = gPumpController.getState();
+  const bool commissioned = gStorageManager.getDeviceConfig().installationVerified;
+  const bool pumpActive = gPumpController.isRelayCommandedOn();
+
+  // During initial uncommissioned setup (before sensor wiring is verified) while the pump
+  // is safely OFF, keep Red LED + GLCD alert + pump lockout active without endless beeping.
+  gIndicators.setBuzzerEnabled(gStorageManager.getDeviceConfig().buzzerEnabled);
+  gIndicators.setContinuousAlarmAllowed(commissioned || pumpActive);
 
   // Critical safety alarms always take priority; ordinary Wi-Fi status never
   // triggers pump faults
@@ -672,9 +679,11 @@ void enqueueHistoricalWorkFromControl(hal::TimeMs nowMs) {
   const bool pumpOn = gPumpController.isRelayCommandedOn();
 
   if (m.sensorType == SensorType::FLOAT_SWITCH && m.measurementValid &&
-      m.thresholdReached.hasValue()) {
+      m.thresholdReached.hasValue() &&
+      gStorageManager.getDeviceConfig().installationVerified) {
     const bool cur = m.thresholdReached.value;
-    if (gLastFloatKnown && cur != gLastFloatState) {
+    if (gLastFloatKnown && cur != gLastFloatState &&
+        (nowMs - gLastFloatChangeMs) >= 5000UL) {
       StorageWorkItem wi{};
       wi.type = StorageWorkType::FLOAT_TRANSITION;
       wi.configRevision = cfgRev;
@@ -1040,12 +1049,17 @@ void predictionTaskStep(void * /*ctx*/) {
   }
 
   // Phase 14 Resource Admission Control: defer background training under
-  // HIGH/CRITICAL pressure
-  if (gResourceManager.allowBackgroundTraining()) {
-    gPredictionEngine.processHistoricalBatch(
-        app_config::PRED_PAGINATION_BATCH_SIZE);
-  } else {
-    gResourceManager.recordRestrictionApplied();
+  // HIGH/CRITICAL pressure, and skip disk scans when no historical records exist yet.
+  const bool hasPersistedHistory =
+      (gStorageManager.getSessionLog().getValidRecordCount() > 0U ||
+       gStorageManager.getConsumptionLog().getValidRecordCount() > 0U);
+  if (hasPersistedHistory) {
+    if (gResourceManager.allowBackgroundTraining()) {
+      gPredictionEngine.processHistoricalBatch(
+          app_config::PRED_PAGINATION_BATCH_SIZE);
+    } else {
+      gResourceManager.recordRestrictionApplied();
+    }
   }
   gPredictionEngine.stepEvaluation(cSnap.liveObs, &gSafetyManager);
 
@@ -1524,7 +1538,9 @@ void setup() {
 #endif
 
   gTimeService.init();
+  (void)esp_task_wdt_reset();
   const StorageInitReport storReport = gStorageManager.init();
+  (void)esp_task_wdt_reset();
 
   // 4. Initialize SystemHealthMonitor & SafetyManager.
   gSysHealthMonitor.init();
@@ -1591,6 +1607,7 @@ void setup() {
                                        migRep.detail);
   }
   gWiFiManager.init();
+  (void)esp_task_wdt_reset();
   const NetworkConfiguration &ncfg = gWiFiManager.getConfig();
   gNtpSyncManager.configure(ncfg.ntpEnabled, ncfg.ntpServerPrimary,
                             ncfg.ntpServerSecondary,
@@ -1639,17 +1656,25 @@ void setup() {
                                               &gFactoryResetManager);
   gMenuManager.attachDisplayManager(&gDisplayManager);
   gDisplayManager.setRefreshIntervalMs(app_config::DISPLAY_REFRESH_INTERVAL_MS);
-  gDisplayManager.setContrast(
-      gStorageManager.getDeviceConfig().displayContrast != 0U
-          ? gStorageManager.getDeviceConfig().displayContrast
-          : board_config::LCD_CONTRAST_DEFAULT);
+  {
+    const uint8_t savedContrast = gStorageManager.getDeviceConfig().displayContrast;
+    const uint8_t bootContrast =
+        (savedContrast >= app_config::DISPLAY_CONTRAST_MIN &&
+         savedContrast <= app_config::DISPLAY_CONTRAST_MAX)
+            ? savedContrast
+            : app_config::DISPLAY_DEFAULT_CONTRAST;
+    gDisplayManager.setContrast(bootContrast);
+  }
   gDisplayManager.setSleepTimeoutSec(
       gStorageManager.getDeviceConfig().displaySleepTimeoutSec);
+  gIndicators.setBuzzerEnabled(gStorageManager.getDeviceConfig().buzzerEnabled);
   gDisplayManager.registerScreen(&gMenuManager);
 
   // 10. Initialize Phase 9/10 webui LittleFS (never auto-format!),
   // CommandGateway & 5-task consolidated multicore.
+  (void)esp_task_wdt_reset();
   gWebUiFs.mount();
+  (void)esp_task_wdt_reset();
   gCommandGateway.init();
   gSecurityMiddleware.setAllowedOriginHost(gDeviceIdentity.getHostname());
 

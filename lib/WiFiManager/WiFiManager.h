@@ -82,6 +82,8 @@ public:
 private:
     void processDriverEvents(hal::TimeMs nowMs);
     void scheduleReconnect(hal::TimeMs nowMs, WiFiDisconnectReason reason);
+    bool startProtectedLocalAp(WiFiOperatingMode radioMode);
+    void stopFallbackApIfIdle();
     void refreshAvailability();
     void pushEvent(NetworkEventType type, hal::TimeMs nowMs,
                    WiFiDisconnectReason reason = WiFiDisconnectReason::REASON_NONE);
@@ -111,6 +113,7 @@ private:
     uint8_t                          consecutiveFailures_;
     bool                             authFailureHalted_;
     bool                             everConnectedWithCurrentCreds_;
+    bool                             fallbackApActive_;
     WiFiDisconnectReason             lastDisconnectReason_;
     uint8_t                          lastRawDisconnectCode_;
     bool                             lastDisconnectIntentional_;

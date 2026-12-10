@@ -3,10 +3,11 @@
 
 #include "ApiTypes.h"
 #include "IHttpTransport.h"
+#include "feature_config.h"
 
 #ifdef ARDUINO
 #include <esp_http_server.h>
-#ifdef CONFIG_ESP_HTTPS_SERVER_ENABLE
+#if defined(CONFIG_ESP_HTTPS_SERVER_ENABLE) && !ENABLE_WEB_READONLY_MONITOR
 #include <esp_https_server.h>
 #endif
 #endif
@@ -78,6 +79,8 @@ private:
     size_t                          tlsKeyCap_;
 
     httpd_handle_t        server_;
+    httpd_handle_t        redirectServer_;
+    static esp_err_t handleHttpRedirectRequest(httpd_req_t* req);
     static esp_err_t handleApiRequest(httpd_req_t* req);
     static esp_err_t handleFirmwareUploadRequest(httpd_req_t* req);
     static esp_err_t handleStaticRequest(httpd_req_t* req);

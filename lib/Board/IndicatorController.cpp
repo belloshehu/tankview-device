@@ -9,12 +9,15 @@ IndicatorController::IndicatorController(IGpio& gpio, const IClock& clock)
       config_(IndicatorConfig::createDefault()),
       initialized_(false),
       basePattern_(IndicatorPattern::NORMAL_OK),
+      patternEnteredMs_(0U),
       eventPattern_(IndicatorPattern::NORMAL_OK),
       eventActive_(false),
       eventStartMs_(0U),
       audibleMuted_(false),
       muteStartMs_(0U),
       muteDurationMs_(0U),
+      continuousAlarmAllowed_(true),
+      alarmBurstWindowMs_(app_config::BUZZER_ALARM_BURST_SEC * 1000UL),
       redOn_(false),
       greenOn_(false),
       buzzerOn_(false) {}
@@ -64,12 +67,15 @@ uint8_t IndicatorController::patternPriority(IndicatorPattern pattern) {
 }
 
 void IndicatorController::setBasePattern(IndicatorPattern pattern) {
-    // If transitioning into a brand-new critical/lockout state from a lower severity,
-    // automatically unmute so the operator hears the new critical fault alarm.
-    if (patternPriority(pattern) >= 5U && patternPriority(basePattern_) < 5U) {
-        audibleMuted_ = false;
+    if (pattern != basePattern_) {
+        patternEnteredMs_ = clock_.millis();
+        // If transitioning into a brand-new critical/lockout state from a lower severity,
+        // automatically unmute so the operator hears the new critical fault alarm.
+        if (patternPriority(pattern) >= 5U && patternPriority(basePattern_) < 5U) {
+            audibleMuted_ = false;
+        }
+        basePattern_ = pattern;
     }
-    basePattern_ = pattern;
 }
 
 void IndicatorController::triggerEventTone(IndicatorPattern eventPattern) {
@@ -138,6 +144,14 @@ void IndicatorController::tick() {
     //  - WARNING / SENSOR_FAIL: Red slow blinking (750 ms) + intermittent buzzer chirp (100 ms / 4 s)
     //  - CRITICAL_FAULT       : Red fast blinking (200 ms) + repeating double-chirp pattern
     //  - FAULT_LOCKOUT        : Red steady + repeating critical buzzer chirp (until muted)
+    // Bounded audible burst window: sound alert chirps on new fault onset for alarmBurstWindowMs_
+    // (15 s default), then auto-silence buzzer while keeping Red LED & safety lockouts active.
+    // During uncommissioned bench/initial setup (!continuousAlarmAllowed_), suppress repeating
+    // alarm chirps while preserving Red LED visual indications and fail-safe pump lockout.
+    const bool alarmBurstActive =
+        continuousAlarmAllowed_ &&
+        (alarmBurstWindowMs_ == 0U || (nowMs - patternEnteredMs_) < alarmBurstWindowMs_);
+
     switch (basePattern_) {
         case IndicatorPattern::NORMAL_OK:
             green = true;
@@ -151,18 +165,18 @@ void IndicatorController::tick() {
         case IndicatorPattern::WARNING:
         case IndicatorPattern::SENSOR_FAILURE:
             red    = ((nowMs / 750U) % 2U) == 0U;
-            buzzer = ((nowMs % 4000U) < 100U);
+            buzzer = alarmBurstActive && ((nowMs % 4000U) < 100U);
             break;
         case IndicatorPattern::CRITICAL_FAULT: {
             red = ((nowMs / 200U) % 2U) == 0U;
             const TimeMs phase = nowMs % 1500U;
-            buzzer = (phase < 120U) || (phase >= 240U && phase < 360U);
+            buzzer = alarmBurstActive && ((phase < 120U) || (phase >= 240U && phase < 360U));
             break;
         }
         case IndicatorPattern::FAULT_LOCKOUT: {
             red = true;  // Red steady while locked out (never hidden by mute!)
             const TimeMs phase = nowMs % 2000U;
-            buzzer = (phase < 150U) || (phase >= 300U && phase < 450U);
+            buzzer = alarmBurstActive && ((phase < 150U) || (phase >= 300U && phase < 450U));
             break;
         }
         case IndicatorPattern::PUMP_STOPPED:

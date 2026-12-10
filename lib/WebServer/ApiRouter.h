@@ -81,7 +81,9 @@ public:
     void handleRequest(const ApiRequest& req, ApiResponse& resp);
 
     bool isCalibrationSessionActive() const;
+#if !ENABLE_WEB_READONLY_MONITOR
     const CalibrationSession& getCalibrationSession() const { return calSession_; }
+#endif
 
     uint32_t getTotalRequests() const { return totalRequests_; }
     uint32_t getValidationErrors() const { return validationErrors_; }
@@ -99,6 +101,7 @@ private:
     void handleGetCapabilities(const ApiRequest& req, ApiResponse& resp);
     void handleGetStatus(const ApiRequest& req, ApiResponse& resp);
     void handleGetPublicHome(const ApiRequest& req, ApiResponse& resp);
+    void handleGetPublicStatus(const ApiRequest& req, ApiResponse& resp);
     void handleGetDisplayConfig(const ApiRequest& req, ApiResponse& resp);
     void handlePutDisplayConfig(const ApiRequest& req, ApiResponse& resp,
                                 const security::AuthContext& auth);
@@ -222,12 +225,14 @@ private:
     void handleGetSecurityAudit(const ApiRequest& req, ApiResponse& resp);
 
     ApiServiceDeps                    deps_;
+#if !ENABLE_WEB_READONLY_MONITOR
     CalibrationSession                calSession_;
     uint32_t                          calSessionSeq_;
     stats::EnergyEstimationConfig     energyConfig_;
+    storage::HistoricalRecordEnvelope histChunk_[5];
+#endif
     uint32_t                          totalRequests_;
     uint32_t                          validationErrors_;
-    storage::HistoricalRecordEnvelope histChunk_[5];
 };
 
 }  // namespace api

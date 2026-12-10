@@ -1,9 +1,12 @@
+#include "ApiRouter.h"
+#include "feature_config.h"
+
+#if !ENABLE_WEB_READONLY_MONITOR
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "ApiResponse.h"
-#include "ApiRouter.h"
 #include "AuthenticationManager.h"
 #include "CryptoRng.h"
 #include "RateLimiter.h"
@@ -1079,3 +1082,13 @@ void ApiRouter::handleGetSecurityAudit(const ApiRequest& req, ApiResponse& resp)
 
 }  // namespace api
 }  // namespace tankview
+
+#else
+namespace tankview {
+namespace api {
+bool ApiRouter::dispatchAuthAndUserRoutes(const char*, const ApiRequest&, ApiResponse&) {
+    return false;
+}
+}  // namespace api
+}  // namespace tankview
+#endif

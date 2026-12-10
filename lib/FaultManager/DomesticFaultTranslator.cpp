@@ -20,15 +20,15 @@ DomesticFaultTranslation DomesticFaultTranslator::translateFault(FaultCode code)
         case FaultCode::SENSOR_COMM_FAILURE:
         case FaultCode::SENSOR_INIT_FAILED:
         case FaultCode::ALL_SENSORS_UNAVAILABLE:
-            return {true, true, "Sensor disconnected",
-                    "Water level sensor could not be read.",
+            return {true, true, "Water level sensor disconnected",
+                    "Unable to read water level.",
                     "Check the sensor cable and connector."};
 
         case FaultCode::SENSOR_CALIBRATION_INVALID:
         case FaultCode::SENSOR_CONFIG_FAILED:
-            return {true, false, "Calibration needed",
-                    "The water sensor needs calibration before automatic pumping.",
-                    "Open Settings > Advanced > Calibration."};
+            return {true, false, "Sensor needs calibration",
+                    "Sensor needs calibration before automatic pumping.",
+                    "Connect via TankView mobile app to calibrate."};
 
         case FaultCode::SENSOR_STALE:
         case FaultCode::SENSOR_ADC_SATURATION:
@@ -60,16 +60,16 @@ DomesticFaultTranslation DomesticFaultTranslator::translateFault(FaultCode code)
         case FaultCode::FILLING_PROGRESS_INSUFFICIENT:
         case FaultCode::WATER_LEVEL_NOT_INCREASING:
         case FaultCode::UNEXPECTED_LEVEL_DECREASE:
-            return {true, true, "Tank not filling",
-                    "Pump ran but the water level did not rise.",
-                    "Check water supply, valves, and pump intake, then reset protection."};
+            return {true, true, "Water level is not increasing",
+                    "Water level is not increasing as expected.",
+                    "Check water supply, valves, and pump intake."};
 
         case FaultCode::MAX_RUNTIME_EXCEEDED:
         case FaultCode::FILLING_DURATION_EXCEEDED:
         case FaultCode::FLOAT_RUNTIME_EXCEEDED:
             return {true, true, "Pump ran too long",
-                    "Pump stopped automatically after reaching its maximum run time.",
-                    "Check water supply and tank float, then reset protection."};
+                    "Pump has been running for too long.",
+                    "Check water supply and tank sensor using TankView mobile."};
 
         case FaultCode::OVERFLOW_RISK_HIGH_LEVEL:
             return {true, true, "Overflow protection",
@@ -104,8 +104,8 @@ DomesticFaultTranslation DomesticFaultTranslator::translateFault(FaultCode code)
         // Configuration / setup / storage
         case FaultCode::INSTALLATION_UNVERIFIED:
             return {true, false, "Setup incomplete",
-                    "Confirm sensor setup before enabling automatic pumping.",
-                    "Run Setup Wizard or verify installation in Settings."};
+                    "Confirm sensor installation before enabling automatic pumping.",
+                    "Use TankView mobile via Bluetooth to finish setup."};
 
         case FaultCode::CONFIG_INVALID:
         case FaultCode::CONFIG_CORRUPTED:

@@ -38,7 +38,7 @@ inline const char* domesticHealthCategoryToLabel(DomesticHealthCategory c) {
             return "Pump stopped for protection";
         case DomesticHealthCategory::DOMESTIC_NORMAL:
         default:
-            return "Normal";
+            return "System operating normally";
     }
 }
 

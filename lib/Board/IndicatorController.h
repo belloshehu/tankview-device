@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "HalInterfaces.h"
+#include "app_config.h"
 #include "board_config.h"
 
 namespace tankview {
@@ -51,6 +52,10 @@ public:
     void muteAudibleAlarm(TimeMs durationMs);
     void clearAudibleMute();
     bool isAudibleMuted() const;
+    void setBuzzerEnabled(bool enabled) { config_.buzzerEnabled = enabled; }
+    bool isBuzzerEnabled() const { return config_.buzzerEnabled; }
+    void setContinuousAlarmAllowed(bool allowed) { continuousAlarmAllowed_ = allowed; }
+    void setAlarmBurstWindowMs(TimeMs burstMs) { alarmBurstWindowMs_ = burstMs; }
 
     static uint8_t patternPriority(IndicatorPattern pattern);
 
@@ -70,12 +75,15 @@ private:
     IndicatorConfig  config_;
     bool             initialized_;
     IndicatorPattern basePattern_;
+    TimeMs           patternEnteredMs_;
     IndicatorPattern eventPattern_;
     bool             eventActive_;
     TimeMs           eventStartMs_;
     bool             audibleMuted_;
     TimeMs           muteStartMs_;
     TimeMs           muteDurationMs_;
+    bool             continuousAlarmAllowed_;
+    TimeMs           alarmBurstWindowMs_;
     bool             redOn_;
     bool             greenOn_;
     bool             buzzerOn_;

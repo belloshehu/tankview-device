@@ -1,5 +1,7 @@
 #include "ApiRouter.h"
+#include "feature_config.h"
 
+#if !ENABLE_WEB_READONLY_MONITOR
 #include <stdio.h>
 #include <string.h>
 
@@ -416,3 +418,23 @@ bool ApiRouter::handleStreamingFirmwareChunk(const security::RequestIdentity& id
 
 }  // namespace api
 }  // namespace tankview
+
+#else
+namespace tankview {
+namespace api {
+bool ApiRouter::dispatchFirmwareAndSecurityRoutes(const char*, const ApiRequest&, ApiResponse&) {
+    return false;
+}
+bool ApiRouter::handleStreamingFirmwareChunk(const security::RequestIdentity&, size_t,
+                                             const uint8_t*, size_t, bool, bool,
+                                             uint16_t& outHttpStatus, char* outJson,
+                                             size_t outJsonCap) {
+    outHttpStatus = 405U;
+    if (outJson != nullptr && outJsonCap > 0U) {
+        outJson[0] = '\0';
+    }
+    return false;
+}
+}  // namespace api
+}  // namespace tankview
+#endif

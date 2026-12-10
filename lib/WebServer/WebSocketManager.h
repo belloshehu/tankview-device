@@ -80,6 +80,7 @@ public:
     uint32_t getClientSubscriptionMask(int clientFd) const;
 
 private:
+#if ENABLE_WEBSOCKET
     struct OutboundFrame {
         uint16_t len;
         char     data[WS_MAX_FRAME_SLOT];
@@ -112,6 +113,7 @@ private:
     void sendInitialSnapshot(ClientSlot& c, const telemetry::AggregatedTelemetrySnapshot& snap);
     size_t buildEnvelope(char* outBuf, size_t maxLen, const char* typeStr, const char* topicStr,
                          const char* dataJson, const telemetry::AggregatedTelemetrySnapshot& snap);
+#endif
 
     const hal::IClock&            clock_;
     security::SecurityMiddleware& security_;
@@ -119,7 +121,9 @@ private:
     IWsFrameSink*                 sink_;
     auth::AuthenticationManager*  authManager_;
 
+#if ENABLE_WEBSOCKET
     ClientSlot                    clients_[app_config::WS_MAX_CLIENTS];
+#endif
     uint32_t                      sequence_;
     uint32_t                      totalConnections_;
     uint32_t                      rejectedAuth_;
