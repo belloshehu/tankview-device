@@ -80,7 +80,10 @@ Replacement: Zero-dependency `web/` (`index.html`, `styles.css`, `app.js`) packe
 ## 6. Remaining Physical Hardware Validation & Limitations
 
 - `[SIMULATED / BROWSER PREVIEW]` Completed: All sensor modes (Pressure, Multi-step Reed, Float Switch, Protection Stop, Unavailable/Disconnected) and light/dark/mobile/desktop layouts verified visually in headless Chrome serving the real `data/www/index.html.gz` bundle.
-- `[PHYSICAL HARDWARE]` Pending explicit user flash approval:
-  - Flashing `esp32dev_prod_connected` (or `esp32dev_prod_wifi`) + new `webui` LittleFS image (`0x360000`) to `TV-035DEC`.
-  - Live Android & iOS direct Wi-Fi (`TankView-035DEC` → `http://192.168.4.1`) verification, live BLE + Wi-Fi coexistence heap measurement, live `404`/`405` verification against removed HTTP routes, wired float/reed/pressure sensor bench tests, and 72-hour continuous stability soak.
+- `[PHYSICAL HARDWARE VERIFIED]` Completed on `TV-035DEC` (`COM3`, `ESP32-D0WD-V3 rev 3.1`, MAC `70:4b:ca:03:5d:ec`) via `scripts/flash_device.ps1 -Env esp32dev_prod_connected -Port COM3 -IncludeWebUi`:
+  - Clean `POWER_ON` boot with zero crashes or WDT resets; `webui` (`0x360000`) mounted (`index=OK`), `nvs` & `datafs` untouched.
+  - Measured live runtime memory (Wi-Fi STA UP + HTTP Port 80 `READONLY_HTTP` running, `PSRAM=0 B`): **`FreeHeap=89,868 B` (`87.8 KiB`)**, **`MinFreeHeap=89,828 B`**, **`LargestBlock=86,004 B` (`84.0 KiB`)**, `Pressure=NORMAL`.
+  - Live HTTP verification on `http://192.168.0.5`: `GET /` (gzip) → `200 OK` (`Content-Encoding: gzip`, strict CSP, `X-Frame-Options: DENY`), `GET /api/v1/public/status` → `200 OK`, `POST /api/v1/pump/command` → `405 Method Not Allowed`; live browser rendering confirmed working by user.
+- `[PHYSICAL HARDWARE]` Remaining extended validation:
+  - Live Android & iOS direct SoftAP (`TankView-035DEC` → `http://192.168.4.1`) check, simultaneous BLE + Wi-Fi coexistence heap check, wired float/reed/pressure sensor bench tests, and 72-hour continuous stability soak.
 - Known limitation: Local monitoring traffic over HTTP Port 80 relies on Layer-2 WPA2-PSK encryption (unique per-device Wi-Fi password); it must never be exposed directly to the public internet.
